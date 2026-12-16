@@ -61,3 +61,13 @@ def test_clean_name():
     assert clean_name("삼성전자보통주") == "삼성전자"
     assert clean_name("진도 보통주") == "진도"
     assert clean_name("삼성전자1우선주") == "삼성전자1우선주"
+
+
+def test_ma_trend():
+    import pandas as pd
+    from ma_scanner.snapshot import ma_trend
+
+    assert ma_trend(pd.Series(range(1, 300), dtype=float))[0] == "up"
+    assert ma_trend(pd.Series(range(300, 1, -1), dtype=float))[0] == "down"
+    assert ma_trend(pd.Series([1.0] * 250))[0] == "mix"
+    assert ma_trend(pd.Series([1.0] * 50)) is None

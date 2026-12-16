@@ -8,6 +8,8 @@ python -m ma_scanner.snapshot --out site/data.json
 - 전 종목: 시간대별로 '마지막 봉'에서 난 크로스 (스캐너 API)
 - 결과 종목마다 최근 120봉 종가/50선/200선 (상세 차트용)
 - 종목마다 나라별 거래대금 순위(vt_rank) -> 페이지에서 'N위 안' 필터
+- 거래대금 상위 종목의 시간대별 이평 배열(trend): 20>50>100>200 정배열(up),
+  20<50<100<200 역배열(down), 그 밖은 혼조(mix)
 """
 from __future__ import annotations
 
@@ -28,6 +30,7 @@ from .timeframes import parse_timeframe
 
 COUNTRIES = {"korea": ["KOSPI", "KOSDAQ"], "america": ["NASDAQ", "NYSE"]}
 CHART_BARS = 120
+TREND_MAS = (20, 50, 100, 200)
 
 
 def _num(v, nd=4):
@@ -56,6 +59,20 @@ def _series(df: pd.DataFrame, fast: int, slow: int, intraday: bool) -> dict:
     }
 
 
+def ma_trend(close: pd.Series, mas=TREND_MAS):
+    """마지막 봉 기준 이평 배열. 반환: (state, [ma...]) / 데이터가 모자라면 None"""
+    if len(close) < max(mas):
+        return None
+    vals = [float(close.iloc[-n:].mean()) for n in mas]
+    if all(a > b for a, b in zip(vals, vals[1:])):
+        state = "up"
+    elif all(a < b for a, b in zip(vals, vals[1:])):
+        state = "down"
+    else:
+        state = "mix"
+    return state, vals
+
+
 def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int,
           log=print) -> dict:
     t0 = time.time()
@@ -74,6 +91,8 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
 
     rows: dict[tuple, dict] = {}
     charts: dict[str, dict] = {}
+    trend: dict[str, dict] = {}   # sym -> {tf: [state, ma20, ma50, ma100, ma200, close]}
+    daily: dict[str, tuple] = {}  # sym -> (종가, 전일 대비 %)
 
     def add(sym, tf, sig_kind, bars_ago, cross_time, close, price, fm, sm, src):
         key = (sym, tf.key, sig_kind, bars_ago)
@@ -110,6 +129,14 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
             except Exception:  # noqa: BLE001
                 fails += 1
                 continue
+            close = df["close"].astype(float)
+            if len(close):
+                t = ma_trend(close)
+                if t:
+                    trend.setdefault(sym, {})[tf.key] = [t[0], *[_num(v, 4) for v in t[1]],
+                                                         _num(close.iloc[-1])]
+                if tf.key == "1d" and len(close) >= 2:
+                    daily[sym] = (_num(close.iloc[-1]), _num((close.iloc[-1] / close.iloc[-2] - 1) * 100, 2))
             if len(df) < slow + 1:
                 continue
             sigs = find_crosses(df, fast, slow, lookback, "both")
@@ -161,6 +188,16 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
         "fails": fails,
         "rows": list(rows.values()),
         "charts": charts,
+        "trend_mas": list(TREND_MAS),
+        "stocks": [{
+            "symbol": sym, "code": info["code"], "name": info["name"], "market": info["market"],
+            "currency": info["currency"], "vt": _num(info["value_traded"], 0),
+            "rank": int(info["vt_rank"]),
+            "price": daily.get(sym, (None, None))[0] if sym in daily else
+            next((v[-1] for v in trend.get(sym, {}).values()), None),
+            "chg": daily.get(sym, (None, None))[1],
+            "tr": trend.get(sym, {}),
+        } for sym, info in top.iterrows()],
     }
 
 
