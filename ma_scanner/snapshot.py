@@ -8,8 +8,8 @@ python -m ma_scanner.snapshot --out site/data.json
 - 전 종목: 시간대별로 '마지막 봉'에서 난 크로스 (스캐너 API)
 - 결과 종목마다 최근 120봉 종가/50선/200선 (상세 차트용)
 - 종목마다 나라별 거래대금 순위(vt_rank) -> 페이지에서 'N위 안' 필터
-- 거래대금 상위 종목의 시간대별 이평 배열(trend): 20>50>100>200 정배열(up),
-  20<50<100<200 역배열(down), 그 밖은 혼조(mix)
+- 거래대금 상위 종목의 시간대별 이평 배열(trend): 50선 > 200선 정배열(up),
+  50선 < 200선 역배열(down)
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from .timeframes import parse_timeframe
 
 COUNTRIES = {"korea": ["KOSPI", "KOSDAQ"], "america": ["NASDAQ", "NYSE"]}
 CHART_BARS = 120
-TREND_MAS = (20, 50, 100, 200)
+TREND_MAS = (50, 200)
 
 
 def _num(v, nd=4):
@@ -91,7 +91,7 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
 
     rows: dict[tuple, dict] = {}
     charts: dict[str, dict] = {}
-    trend: dict[str, dict] = {}   # sym -> {tf: [state, ma20, ma50, ma100, ma200, close]}
+    trend: dict[str, dict] = {}   # sym -> {tf: [state, ma50, ma200, close]}
     daily: dict[str, tuple] = {}  # sym -> (종가, 전일 대비 %)
 
     def add(sym, tf, sig_kind, bars_ago, cross_time, close, price, fm, sm, src):
