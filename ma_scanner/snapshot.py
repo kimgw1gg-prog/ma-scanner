@@ -47,6 +47,14 @@ def _trade_date(ts, country: str):
     return ts.date()
 
 
+TZ = {"korea": "Asia/Seoul", "america": "America/New_York"}
+
+
+def _epoch(ts, country: str) -> int:
+    """거래소 현지 시각(타임존 없음) -> 유닉스 초"""
+    return int(pd.Timestamp(ts).tz_localize(TZ[country]).timestamp())
+
+
 def _bars_needed(tf, slow: int, lookback: int) -> int:
     """분·시간봉은 최근 DAYS+1일 치(하루 24시간 기준)를 덮을 만큼, 그 밖은 lookback 봉."""
     if tf.is_intraday:
@@ -115,6 +123,8 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
     trend: dict[str, dict] = {}   # sym -> {tf: [state, ma50, ma200, close]}
     daily: dict[str, tuple] = {}  # sym -> (종가, 전일 대비 %)
     cal: dict[str, set] = {c: set() for c in COUNTRIES}  # 나라별 거래일 (받은 봉에서 모음)
+    last_ts: dict[str, int] = {c: 0 for c in COUNTRIES}   # 나라별 마지막 분봉 시각 (시간 단위 필터 기준)
+    min_intraday = min((t.minutes for t in tfs if t.is_intraday), default=0)
 
     def add(sym, tf, sig_kind, bars_ago, cross_time, close, price, fm, sm, src):
         key = (sym, tf.key, sig_kind, bars_ago)
@@ -162,6 +172,8 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
             if tf.is_intraday or tf.key == "1d":
                 c = _country(sym)
                 cal[c].update(_trade_date(t, c) for t in df.index[-(DAYS + 2) * 300:])
+                if tf.minutes == min_intraday and len(df):
+                    last_ts[c] = max(last_ts[c], _epoch(df.index[-1], c) + tf.minutes * 60)
             if len(df) < slow + 1:
                 continue
             sigs = find_crosses(df, fast, slow, len(df) if tf.is_intraday else lookback, "both")
@@ -202,6 +214,9 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
             del rows[key]
         else:
             r["d"] = d
+            # 봉이 끝나는 시각 (유닉스 초). 지금 봉/시각 없음은 None
+            if r["at"] is not None and tf.is_intraday:
+                r["ts"] = _epoch(r["at"], _country(r["symbol"])) + tf.minutes * 60
     log(f"결과 {len(rows)}건")
 
     # 4) 스캐너로만 잡힌 종목의 상세 차트
@@ -230,6 +245,7 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
                    "lookback": lookback, "days": DAYS, "fast": fast, "slow": slow, "us_session": tradingview.DEFAULT_US_SESSION,
                    "counts": {c: int((uni["country"] == c).sum()) for c in COUNTRIES},
                    # 나라별 최근 거래일 (마지막이 '오늘')
+                   "last_ts": last_ts,
                    "trade_days": {c: [x.isoformat() for x in v[-DAYS:]] for c, v in days.items()}},
         "fails": fails,
         "rows": list(rows.values()),
