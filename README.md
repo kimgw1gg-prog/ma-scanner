@@ -1,6 +1,7 @@
 # ma-scanner
 
-네이버페이 증권 / 트레이딩뷰 시세로 **시간대별 50선·200선 골든크로스** 종목을 찾아 리스트업하는 스캐너.
+트레이딩뷰 시세로 **시간대별 50선·200선 골든크로스** 종목을 찾아 리스트업하는 스캐너.
+한국(코스피·코스닥)과 미국(나스닥·뉴욕·아멕스)을 지원한다.
 
 ## 설치
 
@@ -8,62 +9,69 @@
 pip install -r requirements.txt
 ```
 
-## 빠른 사용법
+## 웹 화면
 
 ```bash
-# 1) 가장 빠름: 트레이딩뷰 스캐너로 전 종목(코스피+코스닥) 즉시 조회 (~5초/시간대)
-#    '가장 최근 봉'에서 골든크로스가 난 종목만 판정
-python -m ma_scanner -s tv-screen -t 15m 60m 240m 1d 1w
+python -m ma_scanner.web            # http://127.0.0.1:8000
+python -m ma_scanner.web --port 8080
+```
 
-# 2) 네이버 시세로 일봉 전 종목, 최근 3봉 안에 난 골든크로스까지 (~2분)
-python -m ma_scanner -s naver -t 1d -l 3
+- 차트(5분~월봉), 시장, 거래대금 순위, 신호 종류, 기간을 고르고 **찾아보기**를 누른다.
+- 결과는 차트별 탭, 정렬(최근 신호·거래대금·이격·이름), CSV 다운로드를 지원한다.
+- 종목을 누르면 종가·50선·200선 차트와 크로스 지점이 나온다.
+- 다크 모드를 지원한다. 설정은 브라우저에 저장된다.
 
-# 3) 트레이딩뷰 시세로 60분/4시간봉, 코스피 시총 상위 100개, 최근 5봉
-python -m ma_scanner -s tradingview -t 60m 240m -m KOSPI --top 100 -l 5
+## 명령줄
 
-# 특정 종목만 / 데드크로스 / 완성된 봉 기준으로만
-python -m ma_scanner -s tradingview -t 60m 1d --symbols 005930 000660
-python -m ma_scanner -s tv-screen -t 1d -k dead
-python -m ma_scanner -s naver -t 1d -l 3 --confirmed
+```bash
+# 한국 전 종목, 1시간봉·일봉, 마지막 봉에서 난 골든크로스 (몇 초)
+python -m ma_scanner -t 60m 1d
+
+# 한·미 거래대금 100위 안에서
+python -m ma_scanner -t 60m 1d -m KOSPI KOSDAQ NASDAQ NYSE --top-value 100
+
+# 미국, 최근 5봉 안에 난 크로스까지, 완성된 봉 기준
+python -m ma_scanner -t 240m 1d -m NASDAQ NYSE -l 5 --confirmed
+
+# 특정 종목 / 데드크로스
+python -m ma_scanner -t 1d --symbols 005930 AAPL TSLA -l 20
+python -m ma_scanner -t 1d -k dead
 ```
 
 결과는 화면에 시간대별로 출력되고 `results/golden_cross_<시각>.csv`(엑셀에서 바로 열리는 UTF-8 BOM)로 저장된다.
 
-## 옵션
-
 | 옵션 | 설명 | 기본값 |
 |---|---|---|
-| `-s, --source` | `naver` / `tradingview` / `tv-screen` | `naver` |
 | `-t, --timeframes` | `1m 3m 5m 10m 15m 30m 60m(1h) 120m 240m(4h) 1d 1w 1M` | `1d` |
-| `-m, --market` | `KOSPI`, `KOSDAQ` | 둘 다 |
-| `--symbols` | 특정 종목 (`005930`, `NASDAQ:AAPL` 등) | |
-| `--top N` | 시장별 시가총액 상위 N개 | 전체 |
-| `--include-etf` | ETF/ETN 포함 | 제외 |
+| `-m, --market` | `KOSPI KOSDAQ NASDAQ NYSE AMEX` | `KOSPI KOSDAQ` |
+| `--top-value N` | 거래대금 상위 N위 안만 (한국·미국 따로, 고른 시장 안에서 당일 거래대금 순위) | |
+| `--top N` | 시장별 시가총액 상위 N개 | |
+| `--symbols` | 특정 종목 (`005930`, `AAPL`, `NASDAQ:TSLA`) | |
+| `--include-etf` | ETF 포함 | 제외 |
 | `--fast / --slow` | 단기/장기 이평 기간 | 50 / 200 |
 | `-l, --lookback N` | 최근 N봉 안에 난 크로스까지 포함 | 1 |
 | `-k, --kind` | `golden` / `dead` / `both` | `golden` |
 | `--confirmed` | 진행 중인 마지막 봉 제외 | |
+| `-s, --source` | `auto` / `screen` / `chart` (아래 참고) | `auto` |
 | `-w, --workers` | 동시 요청 수 | 8 |
 | `-o, --out` / `--no-save` | CSV 경로 / 저장 안 함 | |
-| `--tv-market` | tv-screen 대상 시장 (`korea`, `america`, `japan` …) | `korea` |
 
-## 소스별 특징
+## 동작 방식
 
-| 소스 | 데이터 | 지원 시간대 | 속도(전 종목 1시간대) |
-|---|---|---|---|
-| `tv-screen` | 트레이딩뷰 스캐너 API의 SMA 현재값·직전값 | 모든 시간대, **최근 1봉 크로스만** | 약 5초 |
-| `naver` | 네이버 일/주/월봉 OHLCV, 분봉은 1분 종가로 재구성 | 일·주·월봉 + **10분봉 이하** 분봉 | 약 2분 |
-| `tradingview` | 트레이딩뷰 차트 웹소켓 OHLCV (최대 5000봉) | 모든 시간대 | 약 5분 |
+데이터는 모두 트레이딩뷰에서 받는다. 종목 목록, 한글 종목명, 시장 구분, 거래대금, 시세가 다 여기서 나온다.
 
-- 네이버 분봉은 최근 약 7거래일치 1분 종가만 제공돼서, 200선을 계산할 수 있는 건 10분봉까지다. 15분봉 이상 분봉은 `tradingview`나 `tv-screen`을 쓴다.
-- 비로그인 트레이딩뷰 시세는 국내 기준 약 20분 지연될 수 있다.
-- 기본으로는 장중에 진행 중인 봉도 판정에 포함한다. 확정된 크로스만 보려면 `--confirmed`를 쓴다.
+- **screen**: 트레이딩뷰 스캐너 API가 주는 SMA 현재값·직전값으로 전 종목을 몇 초 만에 판정한다. 마지막 봉에서 난 크로스만 찾는다.
+- **chart**: 종목마다 차트 시세(최대 5000봉)를 받아 직접 계산한다. `--lookback`과 `--confirmed`를 지원하며, 1시간봉·일봉 2개를 전 종목에 돌리면 수 분이 걸린다.
+- **auto**: 마지막 봉만 볼 때는 screen, 그 외에는 chart를 쓴다.
 
-## 판정 기준
+판정 기준은 다음과 같다.
+- 골든크로스: 직전 봉 `SMA50 <= SMA200`, 현재 봉 `SMA50 > SMA200`
+- 데드크로스: 직전 봉 `SMA50 >= SMA200`, 현재 봉 `SMA50 < SMA200`
 
-- 골든크로스: 직전 봉 `SMA50 <= SMA200`이고 현재 봉 `SMA50 > SMA200`
-- 데드크로스: 직전 봉 `SMA50 >= SMA200`이고 현재 봉 `SMA50 < SMA200`
-- `N봉전`: 0이면 가장 최근 봉에서 발생한 크로스
+주의할 점이 있다.
+- 비로그인 시세라 국내 기준 약 20분 지연될 수 있다.
+- 기본으로는 장중 진행 중인 봉도 판정에 포함한다. 확정된 신호만 보려면 `--confirmed`를 쓴다.
+- 시각은 거래소 현지 기준이다(한국 KST, 미국 ET).
 
 ## 테스트
 

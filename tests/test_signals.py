@@ -54,3 +54,10 @@ def test_timeframes(text, key, tv, sfx):
 def test_bad_timeframe():
     with pytest.raises(ValueError):
         parse_timeframe("7x")
+
+
+def test_clean_name():
+    from ma_scanner.sources.tradingview import clean_name
+    assert clean_name("삼성전자보통주") == "삼성전자"
+    assert clean_name("진도 보통주") == "진도"
+    assert clean_name("삼성전자1우선주") == "삼성전자1우선주"

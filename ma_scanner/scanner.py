@@ -7,25 +7,18 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import pandas as pd
 
 from .signals import find_crosses
-from .sources import naver, tradingview
+from .sources import tradingview
 from .timeframes import Timeframe
 
 RESULT_COLUMNS = [
-    "symbol", "code", "name", "timeframe", "signal", "bars_ago",
-    "cross_time", "close", "fast_ma", "slow_ma",
+    "symbol", "code", "name", "market", "currency", "timeframe", "signal", "bars_ago",
+    "cross_time", "close", "price", "fast_ma", "slow_ma", "value_traded",
 ]
-
-
-def _fetch(source: str, symbol: str, code: str, tf: Timeframe, bars: int) -> pd.DataFrame:
-    if source == "naver":
-        return naver.fetch_ohlcv(code, tf, bars)
-    return tradingview.fetch_ohlcv(symbol, tf, bars)
 
 
 def scan_symbols(
     universe: pd.DataFrame,
     timeframes: list[Timeframe],
-    source: str = "naver",
     fast: int = 50,
     slow: int = 200,
     lookback: int = 1,
@@ -33,6 +26,7 @@ def scan_symbols(
     confirmed_only: bool = False,
     workers: int = 8,
     progress: bool = True,
+    on_progress=None,
 ) -> tuple[pd.DataFrame, list[str]]:
     """universe: columns symbol, code, name
 
@@ -45,12 +39,12 @@ def scan_symbols(
     short: dict[str, int] = {}
 
     def work(row, tf: Timeframe):
-        df = _fetch(source, row.symbol, row.code, tf, bars)
+        df = tradingview.fetch_ohlcv(row.symbol, tf, bars)
         if confirmed_only and len(df) > 0:
             df = df.iloc[:-1]  # 진행 중인 마지막 봉 제외
         if len(df) < slow + 1:
             return row, tf, None, len(df)
-        return row, tf, find_crosses(df, fast, slow, lookback, kind), len(df)
+        return row, tf, find_crosses(df, fast, slow, lookback, kind), float(df["close"].iloc[-1])
 
     done = 0
     tty = sys.stderr.isatty()
@@ -58,11 +52,13 @@ def scan_symbols(
         futs = [ex.submit(work, row, tf) for row, tf in jobs]
         for fut in as_completed(futs):
             done += 1
+            if on_progress:
+                on_progress(done, len(futs))
             if progress and (done % (50 if tty else 500) == 0 or done == len(futs)):
                 print(f"\r진행 {done}/{len(futs)}", end="" if tty else "\n",
                       file=sys.stderr, flush=True)
             try:
-                row, tf, sigs, n = fut.result()
+                row, tf, sigs, last = fut.result()
             except Exception as e:  # 개별 종목 실패는 건너뜀
                 warnings.append(f"조회 실패: {e}")
                 continue
@@ -73,17 +69,18 @@ def scan_symbols(
                 results.append(
                     {
                         "symbol": row.symbol, "code": row.code, "name": row.name,
+                        "market": getattr(row, "market", None),
+                        "currency": getattr(row, "currency", None),
+                        "value_traded": getattr(row, "value_traded", None),
                         "timeframe": tf.key, "signal": s.kind, "bars_ago": s.bars_ago,
-                        "cross_time": s.cross_time, "close": s.close,
+                        "cross_time": s.cross_time, "close": s.close, "price": last,
                         "fast_ma": round(s.fast_ma, 2), "slow_ma": round(s.slow_ma, 2),
                     }
                 )
     if progress and tty:
         print(file=sys.stderr)
     for k, cnt in short.items():
-        msg = f"[{k}] 봉 수가 {slow + 1}개 미만이라 건너뛴 종목: {cnt}개"
-        if source == "naver" and k.endswith("m"):
-            msg += " (네이버 분봉은 최근 약 7거래일치뿐이라 15분봉 이상은 --source tradingview 권장)"
+        msg = f"[{k}] 상장한 지 얼마 안 돼 {slow}선을 계산할 수 없는 종목: {cnt}개"
         warnings.append(msg)
     out = pd.DataFrame(results, columns=RESULT_COLUMNS)
     return sort_results(out, [tf.key for tf in timeframes]), warnings

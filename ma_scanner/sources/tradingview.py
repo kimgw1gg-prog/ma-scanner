@@ -1,7 +1,7 @@
 """트레이딩뷰 시세 소스.
 
 - 스캐너 API (scanner.tradingview.com/{market}/scan)
-  : 종목 목록, 그리고 시간대별 SMA50/SMA200 '현재값 + 직전봉값([1])'을 한 번에 받아
+  : 종목 목록(한글명, 코스피/코스닥 구분), 그리고 시간대별 SMA50/SMA200 '현재값 + 직전봉값([1])'을 한 번에 받아
     전 종목 골든크로스를 몇 초 만에 걸러낼 수 있다(최근 1봉 기준만 가능).
 - 차트 웹소켓 (data.tradingview.com)
   : 임의 시간대 OHLCV 최대 5000봉. 비로그인 시세는 지연(국내 약 20분)될 수 있다.
@@ -40,6 +40,7 @@ def scan(market: str, columns: list[str], filters: list[dict] | None = None,
             "filter": filters or [],
             "range": [start, start + page_size],
             "sort": {"sortBy": "market_cap_basic", "sortOrder": "desc"},
+            "options": {"lang": "ko"},  # 한글 종목명
         }
         r = requests.post(SCAN_URL.format(market=market), json=body,
                           headers=HEADERS, timeout=30)
@@ -54,25 +55,78 @@ def scan(market: str, columns: list[str], filters: list[dict] | None = None,
     return df
 
 
-STOCK_FILTER = [{"left": "type", "operation": "equal", "right": "stock"}]
+# 시장 -> 트레이딩뷰 스캐너 국가
+MARKETS = {
+    "KOSPI": "korea", "KOSDAQ": "korea",
+    "NASDAQ": "america", "NYSE": "america", "AMEX": "america",
+}
+US_EXCHANGES = ["NASDAQ", "NYSE", "AMEX"]
 
 
-def list_symbols(market: str = "korea", stocks_only: bool = True) -> pd.DataFrame:
-    """columns: symbol(KRX:005930), code, name"""
-    df = scan(market, ["name", "description"], STOCK_FILTER if stocks_only else None)
-    return pd.DataFrame(
-        {"symbol": df.index, "code": df["name"].values, "name": df["description"].values}
-    )
+def _filters(country: str, include_etf: bool) -> list[dict]:
+    types = ["stock", "fund"] if include_etf else ["stock"]
+    f = [{"left": "type", "operation": "in_range", "right": types}]
+    if country == "america":  # 장외(OTC) 제외
+        f.append({"left": "exchange", "operation": "in_range", "right": US_EXCHANGES})
+    return f
 
 
-def screen_cross(market: str, tf: Timeframe, fast: int = 50, slow: int = 200,
-                 kind: str = "golden", stocks_only: bool = True) -> pd.DataFrame:
+def clean_name(name) -> str:
+    """'삼성전자보통주' -> '삼성전자', '진도 보통주' -> '진도'"""
+    if not isinstance(name, str):
+        return ""
+    return re.sub(r"\s*보통주$", "", name).strip()
+
+
+def _kr_market(indexes) -> str | None:
+    names = {i.get("proname") for i in (indexes or [])}
+    if "KRX:KOSPI" in names:
+        return "KOSPI"
+    if "KRX:KOSDAQ" in names:
+        return "KOSDAQ"
+    return None
+
+
+def list_symbols(country: str = "korea", include_etf: bool = False) -> pd.DataFrame:
+    """시가총액 순 종목 목록.
+    columns: symbol, code, name, market, currency, value_traded(당일 거래대금)
+
+    국내는 지수 소속으로 KOSPI/KOSDAQ 를 구분한다. 우선주처럼 지수에 없는
+    종목은 보통주 코드(끝자리 0)의 시장을 따르고, 그래도 모르면 None.
+    미국은 거래소(NASDAQ/NYSE/AMEX)가 곧 시장.
+    """
+    cols = ["name", "description", "exchange", "currency", "Value.Traded"]
+    if country == "korea":
+        cols.append("indexes")
+    df = scan(country, cols, _filters(country, include_etf))
+    if country == "korea":
+        market = [_kr_market(x) for x in df["indexes"]]
+    else:
+        market = list(df["exchange"])
+    out = pd.DataFrame({
+        "symbol": df.index,
+        "code": df["name"].values,
+        "name": [clean_name(n) for n in df["description"]],
+        "market": market,
+        "currency": df["currency"].values,
+        "value_traded": pd.to_numeric(df["Value.Traded"], errors="coerce").values,
+    })
+    if country == "korea":
+        known = dict(zip(out["code"], out["market"]))
+        out["market"] = [
+            m or known.get(c[:-1] + "0") for c, m in zip(out["code"], out["market"])
+        ]
+    return out
+
+
+def screen_cross(country: str, tf: Timeframe, fast: int = 50, slow: int = 200,
+                 kind: str = "golden", include_etf: bool = False) -> pd.DataFrame:
     """스캐너 API로 '가장 최근 봉'에서 크로스한 종목을 전 종목 대상으로 조회."""
     sfx = tf.tv_suffix
     f, f1 = f"SMA{fast}{sfx}", f"SMA{fast}[1]{sfx}"
     s, s1 = f"SMA{slow}{sfx}", f"SMA{slow}[1]{sfx}"
-    cols = ["name", "description", f"close{sfx}", f, s, f1, s1]
-    df = scan(market, cols, STOCK_FILTER if stocks_only else None)
+    cols = ["name", f"close{sfx}", f, s, f1, s1]
+    df = scan(country, cols, _filters(country, include_etf))
     df = df.dropna(subset=[f, s, f1, s1])
     golden = (df[f1] <= df[s1]) & (df[f] > df[s])
     dead = (df[f1] >= df[s1]) & (df[f] < df[s])
@@ -87,12 +141,12 @@ def screen_cross(market: str, tf: Timeframe, fast: int = 50, slow: int = 200,
         {
             "symbol": hit.index,
             "code": hit["name"].values,
-            "name": hit["description"].values,
             "timeframe": tf.key,
             "signal": ["golden" if g else "dead" for g in golden[mask]],
             "bars_ago": 0,
             "cross_time": pd.NaT,
             "close": hit[f"close{sfx}"].values,
+            "price": hit[f"close{sfx}"].values,
             "fast_ma": hit[f].round(2).values,
             "slow_ma": hit[s].round(2).values,
         }
@@ -179,7 +233,8 @@ class _WsClient:
         df = pd.DataFrame(rows, columns=["t", "open", "high", "low", "close", "volume"])
         df = df.drop_duplicates("t", keep="last").sort_values("t")
         idx = pd.to_datetime(df.pop("t"), unit="s", utc=True)
-        df.index = idx.dt.tz_convert("Asia/Seoul").dt.tz_localize(None)
+        tz = "Asia/Seoul" if symbol.startswith("KRX:") else "America/New_York"
+        df.index = idx.dt.tz_convert(tz).dt.tz_localize(None)  # 거래소 현지 시각
         return df
 
     def close(self) -> None:
