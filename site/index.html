@@ -537,7 +537,7 @@ async function load(){
       $("#updated").textContent = `데이터를 불러오고 있어요 · ${(got/1048576).toFixed(1)}MB${total?` / ${(total/1048576).toFixed(1)}MB`:""}`;
     }
     D = JSON.parse(new TextDecoder().decode(await new Blob(parts).arrayBuffer()));
-    const old = (Date.now()-new Date(D.updated_at))/36e5 > 50;
+    const old = (Date.now()-new Date(D.updated_at))/36e5 > 74;
     $("#updated").textContent = `${stamp(D.updated_at)} 업데이트 (${ago(D.updated_at)})` + (old ? " · 오래된 데이터예요" : "");
   } catch(e) {
     $("#updated").textContent = "데이터를 불러오지 못했어요. 잠시 뒤 새로고침해 주세요";
