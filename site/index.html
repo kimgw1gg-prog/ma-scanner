@@ -126,6 +126,7 @@ input{font:inherit;color:inherit}
 .avatar{width:42px;height:42px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:16px}
 .item .mid{flex:1;min-width:0}
 .item .nm{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .nm .co{font-weight:500;color:var(--text3);font-size:14px;margin-left:2px}
 .item .sb{font-size:13px;color:var(--text3);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .item .rt{text-align:right;flex:none}
 .item .px{font-size:16px;font-weight:600}
@@ -346,6 +347,10 @@ function money(v, cur){
 const num = v => v==null ? "-" : Number(v).toLocaleString("ko-KR",{maximumFractionDigits:2});
 const gapPct = r => (r.fast && r.slow) ? (r.fast/r.slow-1)*100 : 0;
 const krw = r => (r.vt||0) * (r.currency==="USD" ? KRW_PER_USD : 1);
+// 미국 종목은 티커를 앞에 굵게, 회사명은 옅게
+const isUS = r => r.currency==="USD";
+const nameHtml = r => isUS(r) ? `${esc(r.code)} <span class="co">${esc(r.name||"")}</span>` : esc(r.name||r.code);
+const avatarTxt = r => isUS(r) ? String(r.code).slice(0,2) : (r.name||r.code).slice(0,1);
 function color(code){
   const pal = ["#3182F6","#F04452","#00C471","#FE9800","#8B5CF6","#14B8A6","#EC4899","#6366F1","#64748B"];
   let h=0; for (const c of String(code)) h=(h*31+c.charCodeAt(0))>>>0; return pal[h%pal.length];
@@ -482,8 +487,8 @@ function renderList(){
     const when = r.ago===0 ? `<span class="badge ${r.signal==='dead'?'dead':'now'}">방금</span>` : `· ${r.ago}봉 전`;
     const sig = S.kind==="both" ? (r.signal==="golden"?"골든 · ":"데드 · ") : "";
     return `<button class="item" data-i="${D.rows.indexOf(r)}">
-      <div class="avatar" style="background:${color(r.code)}">${esc((r.name||r.code).slice(0,1))}</div>
-      <div class="mid"><div class="nm">${esc(r.name||r.code)}</div>
+      <div class="avatar" style="background:${color(r.code)}">${esc(avatarTxt(r))}</div>
+      <div class="mid"><div class="nm">${nameHtml(r)}</div>
         <div class="sb"><span class="mk">${esc(MK_LABEL[r.market]||r.market)}</span>${sig}${TF_LABEL[r.tf]||esc(r.tf)} · ${esc(r.code)} ${when}</div></div>
       <div class="rt"><div class="px">${price(r.price ?? r.close, r.currency)}</div>
         <div class="gap ${g>=0?'up':'down'}">이격 ${g>=0?'+':''}${g.toFixed(2)}%</div></div>
@@ -518,7 +523,7 @@ function chartParts(on){ ["#sChart",".axis",".legend"].forEach(s=>$("#sheet "+s)
 function openSheet(r){
   chartParts(true);
   const p = D.params;
-  $("#sName").textContent = r.name || r.code;
+  $("#sName").textContent = isUS(r) ? `${r.code} · ${r.name||""}` : (r.name || r.code);
   $("#sSub").textContent = `${r.code} · ${TF_LABEL[r.tf]||r.tf} · ${r.signal==="golden"?"골든크로스":"데드크로스"}`;
   $("#sPrice").textContent = price(r.price ?? r.close, r.currency);
   $("#lgFast").textContent = `${p.fast}선`; $("#lgSlow").textContent = `${p.slow}선`;
@@ -622,8 +627,8 @@ function renderTrendList(){
   $("#sortLabel").textContent = TREND_SORTS[sortMode];
   if (!rows.length){ $("#rList").innerHTML = `<div class="empty">해당하는 종목이 없어요</div>`; return; }
   $("#rList").innerHTML = rows.map(s=>`<button class="item" data-sym="${esc(s.symbol)}">
-      <div class="avatar" style="background:${color(s.code)}">${esc((s.name||s.code).slice(0,1))}</div>
-      <div class="mid"><div class="nm">${esc(s.name||s.code)}</div>
+      <div class="avatar" style="background:${color(s.code)}">${esc(avatarTxt(s))}</div>
+      <div class="mid"><div class="nm">${nameHtml(s)}</div>
         <div class="sb"><span class="mk">${esc(MK_LABEL[s.market]||s.market)}</span>${s.currency==="USD"?"미국":"한국"} ${s.rank}위 · ${money(s.vt, s.currency)}</div>
         <div class="trs">${S.timeframes.map(k=>trBadge(s,k)).join("")}</div></div>
       <div class="rt"><div class="px">${price(s.price, s.currency)}</div>
@@ -634,7 +639,7 @@ function renderTrendList(){
 function openTrendSheet(s){
   chartParts(false);
   const mas = D.trend_mas || [20,50,100,200];
-  $("#sName").textContent = s.name || s.code;
+  $("#sName").textContent = isUS(s) ? `${s.code} · ${s.name||""}` : (s.name || s.code);
   $("#sSub").textContent = `${s.code} · ${MK_LABEL[s.market]||s.market} · ${TREND_LABEL[s.ov]}`;
   $("#sPrice").innerHTML = `${esc(price(s.price, s.currency))} <span class="${s.chg>0?'up':s.chg<0?'down':''}" style="font-size:16px;font-weight:600">${chgTxt(s.chg)}</span>`;
   const keys = D.params.timeframes.filter(k=>TF_LABEL[k]);
