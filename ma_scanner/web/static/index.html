@@ -6,8 +6,11 @@
 <meta name="theme-color" content="#17171C">
 <meta name="color-scheme" content="dark">
 <title>골든크로스 스캐너</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="preload" href="/static/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+/* Pretendard (SIL OFL 1.1) - static/fonts/Pretendard-LICENSE.txt */
+@font-face{font-family:"Pretendard Variable";font-weight:45 920;font-style:normal;font-display:swap;
+  src:url("/static/fonts/PretendardVariable.woff2") format("woff2-variations"),url("/static/fonts/PretendardVariable.woff2") format("woff2")}
 :root{  /* 어두운 테마 */
   --bg:#17171C; --card:#202027; --text:#E4E4E5; --text2:#C3C3C6; --text3:#7E7E87; --text4:#5E5E66;
   --line:#2C2C35; --fill:#2C2C35; --fill2:#3C3C47;
@@ -19,7 +22,10 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text)}
 body{font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif;
-  font-size:16px;line-height:1.5;letter-spacing:-.01em;-webkit-font-smoothing:antialiased}
+  font-size:16px;line-height:1.5;letter-spacing:-.02em;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
+  text-rendering:optimizeLegibility;word-break:keep-all}
+/* 숫자는 자리 폭을 맞춰 가격이 흔들리지 않게 */
+.px,.price,.gap,.kv dd,.progress .big,.summary .n,.stepper .val,.inline-num,.tab b,.item .sb{font-variant-numeric:tabular-nums}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
 input{font:inherit;color:inherit}
 .app{max-width:520px;margin:0 auto;padding:0 0 140px}
@@ -30,7 +36,7 @@ input{font:inherit;color:inherit}
 .top .back:active{background:var(--fill2)}
 .top .title{font-size:17px;font-weight:600}
 .hero{padding:8px 24px 20px}
-.hero h1{margin:0;font-size:26px;line-height:1.38;font-weight:700;letter-spacing:-.02em}
+.hero h1{margin:0;font-size:26px;line-height:1.38;font-weight:700;letter-spacing:-.03em}
 .hero p{margin:8px 0 0;color:var(--text3);font-size:15px}
 
 /* 카드 */

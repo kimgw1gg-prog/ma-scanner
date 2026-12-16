@@ -28,6 +28,9 @@ from ..sources import tradingview
 from ..timeframes import parse_timeframe
 
 STATIC = Path(__file__).parent / "static"
+STATIC_TYPES = {".woff2": "font/woff2", ".css": "text/css; charset=utf-8",
+                ".js": "text/javascript; charset=utf-8", ".txt": "text/plain; charset=utf-8",
+                ".svg": "image/svg+xml", ".png": "image/png"}
 JOBS: dict[str, dict] = {}
 JOBS_LOCK = threading.Lock()
 MAX_JOBS = 20
@@ -147,8 +150,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        for k, v in (extra or {}).items():
+        extra = dict(extra or {})
+        self.send_header("Cache-Control", extra.pop("Cache-Control", "no-store"))
+        for k, v in extra.items():
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
@@ -156,12 +160,24 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, obj, code: int = 200) -> None:
         self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
 
+    def _static(self, rel: str) -> None:
+        """static/ 폴더 파일 제공 (폰트 등). 폴더 밖 경로는 거부."""
+        base = STATIC.resolve()
+        path = (base / rel).resolve()
+        if base not in path.parents or not path.is_file():
+            return self._json({"error": "not found"}, 404)
+        ctype = STATIC_TYPES.get(path.suffix, "application/octet-stream")
+        self._send(200, path.read_bytes(), ctype,
+                   {"Cache-Control": "public, max-age=31536000, immutable"})
+
     def do_GET(self) -> None:  # noqa: N802
         u = urlparse(self.path)
         parts = [p for p in u.path.split("/") if p]
         try:
             if u.path in ("/", "/index.html"):
                 self._send(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
+            elif u.path.startswith("/static/"):
+                return self._static(u.path[len("/static/"):])
             elif parts[:2] == ["api", "jobs"] and len(parts) >= 3:
                 job = JOBS.get(parts[2])
                 if not job:
