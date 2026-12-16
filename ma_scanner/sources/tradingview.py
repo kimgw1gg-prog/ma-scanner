@@ -1,0 +1,212 @@
+"""트레이딩뷰 시세 소스.
+
+- 스캐너 API (scanner.tradingview.com/{market}/scan)
+  : 종목 목록, 그리고 시간대별 SMA50/SMA200 '현재값 + 직전봉값([1])'을 한 번에 받아
+    전 종목 골든크로스를 몇 초 만에 걸러낼 수 있다(최근 1봉 기준만 가능).
+- 차트 웹소켓 (data.tradingview.com)
+  : 임의 시간대 OHLCV 최대 5000봉. 비로그인 시세는 지연(국내 약 20분)될 수 있다.
+"""
+from __future__ import annotations
+
+import json
+import random
+import re
+import string
+import threading
+import time
+
+import pandas as pd
+import requests
+
+from ..timeframes import Timeframe
+
+SCAN_URL = "https://scanner.tradingview.com/{market}/scan"
+WS_URL = "wss://data.tradingview.com/socket.io/websocket"
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (ma-scanner)",
+    "Origin": "https://www.tradingview.com",
+    "Content-Type": "application/json",
+}
+
+
+# ---------------------------------------------------------------- 스캐너 API
+def scan(market: str, columns: list[str], filters: list[dict] | None = None,
+         page_size: int = 1000) -> pd.DataFrame:
+    """스캐너 API 전체 페이지 조회. index=심볼(KRX:005930)"""
+    rows, start = [], 0
+    while True:
+        body = {
+            "columns": columns,
+            "filter": filters or [],
+            "range": [start, start + page_size],
+            "sort": {"sortBy": "market_cap_basic", "sortOrder": "desc"},
+        }
+        r = requests.post(SCAN_URL.format(market=market), json=body,
+                          headers=HEADERS, timeout=30)
+        r.raise_for_status()
+        data = r.json()
+        chunk = data.get("data") or []
+        rows += [[d["s"], *d["d"]] for d in chunk]
+        start += page_size
+        if not chunk or start >= data.get("totalCount", 0):
+            break
+    df = pd.DataFrame(rows, columns=["symbol", *columns]).set_index("symbol")
+    return df
+
+
+STOCK_FILTER = [{"left": "type", "operation": "equal", "right": "stock"}]
+
+
+def list_symbols(market: str = "korea", stocks_only: bool = True) -> pd.DataFrame:
+    """columns: symbol(KRX:005930), code, name"""
+    df = scan(market, ["name", "description"], STOCK_FILTER if stocks_only else None)
+    return pd.DataFrame(
+        {"symbol": df.index, "code": df["name"].values, "name": df["description"].values}
+    )
+
+
+def screen_cross(market: str, tf: Timeframe, fast: int = 50, slow: int = 200,
+                 kind: str = "golden", stocks_only: bool = True) -> pd.DataFrame:
+    """스캐너 API로 '가장 최근 봉'에서 크로스한 종목을 전 종목 대상으로 조회."""
+    sfx = tf.tv_suffix
+    f, f1 = f"SMA{fast}{sfx}", f"SMA{fast}[1]{sfx}"
+    s, s1 = f"SMA{slow}{sfx}", f"SMA{slow}[1]{sfx}"
+    cols = ["name", "description", f"close{sfx}", f, s, f1, s1]
+    df = scan(market, cols, STOCK_FILTER if stocks_only else None)
+    df = df.dropna(subset=[f, s, f1, s1])
+    golden = (df[f1] <= df[s1]) & (df[f] > df[s])
+    dead = (df[f1] >= df[s1]) & (df[f] < df[s])
+    if kind == "golden":
+        mask = golden
+    elif kind == "dead":
+        mask = dead
+    else:
+        mask = golden | dead
+    hit = df[mask]
+    return pd.DataFrame(
+        {
+            "symbol": hit.index,
+            "code": hit["name"].values,
+            "name": hit["description"].values,
+            "timeframe": tf.key,
+            "signal": ["golden" if g else "dead" for g in golden[mask]],
+            "bars_ago": 0,
+            "cross_time": pd.NaT,
+            "close": hit[f"close{sfx}"].values,
+            "fast_ma": hit[f].round(2).values,
+            "slow_ma": hit[s].round(2).values,
+        }
+    )
+
+
+# ---------------------------------------------------------------- 차트 웹소켓
+_FRAME_RE = re.compile(r"~m~(\d+)~m~")
+
+
+def _split_frames(raw: str) -> list[str]:
+    """'~m~<len>~m~<payload>' 가 여러 개 붙은 웹소켓 메시지를 분리"""
+    out, i = [], 0
+    while True:
+        m = _FRAME_RE.match(raw, i)
+        if not m:
+            break
+        n = int(m.group(1))
+        start = m.end()
+        out.append(raw[start:start + n])
+        i = start + n
+    return out
+
+
+def _rand(prefix: str) -> str:
+    return prefix + "".join(random.choices(string.ascii_lowercase, k=12))
+
+
+class _WsClient:
+    def __init__(self) -> None:
+        import websocket  # websocket-client
+
+        self.ws = websocket.create_connection(
+            WS_URL, header=[f"Origin: {HEADERS['Origin']}"], timeout=20
+        )
+        self._send("set_auth_token", ["unauthorized_user_token"])
+
+    def _send(self, m: str, p: list) -> None:
+        j = json.dumps({"m": m, "p": p}, separators=(",", ":"))
+        self.ws.send(f"~m~{len(j)}~m~{j}")
+
+    def bars(self, symbol: str, interval: str, n: int) -> pd.DataFrame:
+        cs = _rand("cs_")
+        self._send("chart_create_session", [cs, ""])
+        sym = json.dumps({"symbol": symbol, "adjustment": "splits", "session": "regular"})
+        self._send("resolve_symbol", [cs, "sym_1", "=" + sym])
+        self._send("create_series", [cs, "s1", "s1", "sym_1", interval, n])
+        rows = []
+        deadline = time.time() + 30
+        done = False
+        # 같은 연결을 재사용하므로 이전 세션의 늦은 메시지가 섞일 수 있다
+        # -> 반드시 이번 세션(cs) 메시지만 사용
+        while not done:
+            if time.time() > deadline:
+                raise TimeoutError(f"트레이딩뷰 응답 시간 초과: {symbol}")
+            raw = self.ws.recv()
+            for payload in _split_frames(raw):
+                if payload.startswith("~h~"):  # heartbeat 응답
+                    self.ws.send(f"~m~{len(payload)}~m~{payload}")
+                    continue
+                try:
+                    msg = json.loads(payload)
+                except ValueError:
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                m, p = msg.get("m"), msg.get("p") or []
+                if not p or p[0] != cs:
+                    continue
+                if m in ("timescale_update", "du"):
+                    for bar in (p[1].get("s1") or {}).get("s", []) if len(p) > 1 else []:
+                        v = bar.get("v") or []
+                        if len(v) >= 5:
+                            vol = v[5] if len(v) > 5 else float("nan")
+                            rows.append((v[0], v[1], v[2], v[3], v[4], vol))
+                elif m == "series_completed":
+                    done = True
+                elif m in ("symbol_error", "series_error", "critical_error"):
+                    self._send("chart_delete_session", [cs])
+                    raise RuntimeError(f"트레이딩뷰 오류 {symbol}: {m}")
+        self._send("chart_delete_session", [cs])
+        if not rows:
+            return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
+        df = pd.DataFrame(rows, columns=["t", "open", "high", "low", "close", "volume"])
+        df = df.drop_duplicates("t", keep="last").sort_values("t")
+        idx = pd.to_datetime(df.pop("t"), unit="s", utc=True)
+        df.index = idx.dt.tz_convert("Asia/Seoul").dt.tz_localize(None)
+        return df
+
+    def close(self) -> None:
+        try:
+            self.ws.close()
+        except Exception:
+            pass
+
+
+_local = threading.local()
+
+
+def fetch_ohlcv(symbol: str, tf: Timeframe, bars: int = 400) -> pd.DataFrame:
+    """symbol: 'KRX:005930' 또는 '005930'(KRX로 간주), 'NASDAQ:AAPL' 등."""
+    if ":" not in symbol:
+        symbol = "KRX:" + symbol
+    for attempt in range(3):
+        client = getattr(_local, "client", None)
+        try:
+            if client is None:
+                client = _local.client = _WsClient()
+            return client.bars(symbol, tf.tv_interval, bars)
+        except Exception:
+            if client is not None:
+                client.close()
+            _local.client = None
+            if attempt == 2:
+                raise
+            time.sleep(1 + attempt)
+    raise RuntimeError("unreachable")
