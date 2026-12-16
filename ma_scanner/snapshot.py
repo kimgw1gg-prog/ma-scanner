@@ -1,0 +1,187 @@
+"""정기 스냅샷: 한국/미국 크로스 결과를 JSON 으로 저장 (claude.ai 페이지용).
+
+python -m ma_scanner.snapshot --out site/data.json
+
+담는 것
+- 거래대금 상위 종목(나라별 --top-value, 기본 300): 시간대별로 최근 --lookback 봉 안의
+  골든/데드크로스 (차트 시세로 직접 계산)
+- 전 종목: 시간대별로 '마지막 봉'에서 난 크로스 (스캐너 API)
+- 결과 종목마다 최근 120봉 종가/50선/200선 (상세 차트용)
+- 종목마다 나라별 거래대금 순위(vt_rank) -> 페이지에서 'N위 안' 필터
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
+
+import pandas as pd
+
+from .signals import find_crosses
+from .sources import tradingview
+from .timeframes import parse_timeframe
+
+COUNTRIES = {"korea": ["KOSPI", "KOSDAQ"], "america": ["NASDAQ", "NYSE"]}
+CHART_BARS = 120
+
+
+def _num(v, nd=4):
+    if v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(f) or math.isinf(f):
+        return None
+    return round(f, nd)
+
+
+def _series(df: pd.DataFrame, fast: int, slow: int, intraday: bool) -> dict:
+    close = df["close"].astype(float)
+    fm = close.rolling(fast).mean()
+    sm = close.rolling(slow).mean()
+    tail = slice(max(0, len(df) - CHART_BARS), len(df))
+    fmt = "%m/%d %H:%M" if intraday else "%Y/%m/%d"
+    return {
+        "t": [t.strftime(fmt) for t in df.index[tail]],
+        "c": [_num(v) for v in close.iloc[tail]],
+        "f": [_num(v) for v in fm.iloc[tail]],
+        "s": [_num(v) for v in sm.iloc[tail]],
+    }
+
+
+def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int,
+          log=print) -> dict:
+    t0 = time.time()
+    # 1) 종목 목록 + 나라별 거래대금 순위
+    unis = []
+    for country, markets in COUNTRIES.items():
+        u = tradingview.list_symbols(country)
+        u = u[u["market"].isin(markets)].copy()
+        u = u.sort_values("value_traded", ascending=False, na_position="last")
+        u["vt_rank"] = range(1, len(u) + 1)
+        u["country"] = country
+        unis.append(u)
+        log(f"{country}: {len(u)}종목")
+    uni = pd.concat(unis, ignore_index=True).set_index("symbol")
+    top = uni[uni["vt_rank"] <= top_value]
+
+    rows: dict[tuple, dict] = {}
+    charts: dict[str, dict] = {}
+
+    def add(sym, tf, sig_kind, bars_ago, cross_time, close, price, fm, sm, src):
+        key = (sym, tf.key, sig_kind, bars_ago)
+        if key in rows:
+            return
+        info = uni.loc[sym]
+        rows[key] = {
+            "symbol": sym, "code": info["code"], "name": info["name"],
+            "market": info["market"], "currency": info["currency"],
+            "vt": _num(info["value_traded"], 0), "rank": int(info["vt_rank"]),
+            "tf": tf.key, "signal": sig_kind, "ago": int(bars_ago),
+            "at": None if cross_time is None or pd.isna(cross_time) else
+            pd.Timestamp(cross_time).isoformat(),
+            "close": _num(close), "price": _num(price),
+            "fast": _num(fm, 2), "slow": _num(sm, 2), "src": src,
+        }
+
+    # 2) 거래대금 상위: 차트 시세로 최근 N봉 계산
+    jobs = [(sym, tf) for sym in top.index for tf in tfs]
+    log(f"차트 계산: {len(top)}종목 x {len(tfs)}개 = {len(jobs)}건")
+
+    def work(sym, tf):
+        df = tradingview.fetch_ohlcv(sym, tf, slow + lookback + CHART_BARS)
+        return sym, tf, df
+
+    fails = 0
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = [ex.submit(work, s, t) for s, t in jobs]
+        for i, fut in enumerate(as_completed(futs), 1):
+            if i % 300 == 0:
+                log(f"  {i}/{len(jobs)}")
+            try:
+                sym, tf, df = fut.result()
+            except Exception:  # noqa: BLE001
+                fails += 1
+                continue
+            if len(df) < slow + 1:
+                continue
+            sigs = find_crosses(df, fast, slow, lookback, "both")
+            if not sigs:
+                continue
+            price = float(df["close"].iloc[-1])
+            for s in sigs:
+                add(sym, tf, s.kind, s.bars_ago, s.cross_time, s.close, price,
+                    s.fast_ma, s.slow_ma, "chart")
+            charts[f"{sym}|{tf.key}"] = _series(df, fast, slow, tf.is_intraday)
+
+    # 3) 전 종목: 마지막 봉 크로스 (스캐너 API)
+    for tf in tfs:
+        for country in COUNTRIES:
+            hit = tradingview.screen_cross(country, tf, fast, slow, "both")
+            hit = hit[hit["symbol"].isin(uni.index)]
+            for r in hit.itertuples(index=False):
+                add(r.symbol, tf, r.signal, 0, None, r.close, r.price,
+                    r.fast_ma, r.slow_ma, "screen")
+    log(f"결과 {len(rows)}건")
+
+    # 4) 스캐너로만 잡힌 종목의 상세 차트
+    need = {(r["symbol"], r["tf"]) for r in rows.values()
+            if f"{r['symbol']}|{r['tf']}" not in charts}
+    tf_map = {t.key: t for t in tfs}
+
+    def chart_job(sym, tfk):
+        tf = tf_map[tfk]
+        df = tradingview.fetch_ohlcv(sym, tf, slow + CHART_BARS)
+        return sym, tfk, _series(df, fast, slow, tf.is_intraday)
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for fut in as_completed([ex.submit(chart_job, s, t) for s, t in need]):
+            try:
+                sym, tfk, ser = fut.result()
+                charts[f"{sym}|{tfk}"] = ser
+            except Exception:  # noqa: BLE001
+                fails += 1
+
+    return {
+        "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "elapsed": round(time.time() - t0, 1),
+        "params": {"timeframes": [t.key for t in tfs], "top_value": top_value,
+                   "lookback": lookback, "fast": fast, "slow": slow,
+                   "counts": {c: int((uni["country"] == c).sum()) for c in COUNTRIES}},
+        "fails": fails,
+        "rows": list(rows.values()),
+        "charts": charts,
+    }
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="ma_scanner.snapshot")
+    p.add_argument("--out", default="site/data.json")
+    p.add_argument("-t", "--timeframes", nargs="+", default=["15m", "30m", "60m", "240m", "1d", "1w"])
+    p.add_argument("--top-value", type=int, default=300)
+    p.add_argument("-l", "--lookback", type=int, default=10)
+    p.add_argument("--fast", type=int, default=50)
+    p.add_argument("--slow", type=int, default=200)
+    p.add_argument("-w", "--workers", type=int, default=12)
+    a = p.parse_args(argv)
+    tfs = [parse_timeframe(t) for t in a.timeframes]
+    log = lambda m: print(m, file=sys.stderr, flush=True)  # noqa: E731
+    data = build(tfs, a.top_value, a.lookback, a.fast, a.slow, a.workers, log)
+    os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
+    tmp = a.out + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, a.out)
+    log(f"저장: {a.out} ({os.path.getsize(a.out)/1024:.0f} KB, {data['elapsed']}초, 실패 {data['fails']}건)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
