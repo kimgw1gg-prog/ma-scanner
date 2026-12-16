@@ -204,7 +204,7 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="ma_scanner.snapshot")
     p.add_argument("--out", default="site/data.json")
-    p.add_argument("-t", "--timeframes", nargs="+", default=["15m", "30m", "60m", "240m", "1d", "1w"])
+    p.add_argument("-t", "--timeframes", nargs="+", default=["5m", "15m", "30m", "60m", "240m", "1d", "1w"])
     p.add_argument("--top-value", type=int, default=300)
     p.add_argument("-l", "--lookback", type=int, default=10)
     p.add_argument("--fast", type=int, default=50)
