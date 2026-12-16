@@ -522,7 +522,7 @@ function renderList(){
     return `<button class="item" data-i="${D.rows.indexOf(r)}">
       ${avatarHtml(r)}
       <div class="mid"><div class="nm">${nameHtml(r)}</div>
-        <div class="sb"><span class="mk">${esc(MK_LABEL[r.market]||r.market)}</span>${sig}${TF_LABEL[r.tf]||esc(r.tf)} · ${esc(r.code)} ${when}</div></div>
+        <div class="sb"><span class="mk">${esc(MK_LABEL[r.market]||r.market)}</span>${sig}${TF_LABEL[r.tf]||esc(r.tf)} ${isUS(r) ? "" : "· "+esc(r.code)+" "}${when}</div></div>
       <div class="rt"><div class="px">${price(r.price ?? r.close, r.currency)}</div>
         <div class="gap ${g>=0?'up':'down'}">이격 ${g>=0?'+':''}${g.toFixed(2)}%</div></div>
     </button>`;
