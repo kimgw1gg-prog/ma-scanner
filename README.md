@@ -52,7 +52,7 @@ python -m ma_scanner -t 1d -k dead
 | `-l, --lookback N` | 최근 N봉 안에 난 크로스까지 포함 | 1 |
 | `-k, --kind` | `golden` / `dead` / `both` | `golden` |
 | `--confirmed` | 진행 중인 마지막 봉 제외 | |
-| `--us-session` | 미국 분·시간봉 기준: `extended`(연장거래 포함) / `regular` | `extended` |
+| `--us-session` | 미국 분·시간봉 기준: `24h`(야간·연장 포함) / `extended` / `regular` | `24h` |
 | `-s, --source` | `auto` / `screen` / `chart` (아래 참고) | `auto` |
 | `-w, --workers` | 동시 요청 수 | 8 |
 | `-o, --out` / `--no-save` | CSV 경로 / 저장 안 함 | |
@@ -73,7 +73,7 @@ python -m ma_scanner -t 1d -k dead
 - 비로그인 시세라 국내 기준 약 20분 지연될 수 있다.
 - 기본으로는 장중 진행 중인 봉도 판정에 포함한다. 확정된 신호만 보려면 `--confirmed`를 쓴다.
 - 시각은 거래소 현지 기준이다(한국 KST, 미국 ET).
-- 미국 종목의 분·시간봉은 기본으로 연장거래(프리·애프터마켓) 포함으로 계산한다. 트레이딩뷰 앱의 기본 차트와 같은 기준이다. 정규장만 보려면 `--us-session regular`를 쓴다. 스캐너 API 값은 정규장 기준이라, 이 조합은 screen 모드에서도 차트 시세로 계산한다.
+- 미국 종목의 분·시간봉은 기본으로 야간·프리·정규·애프터 거래를 모두 넣은 24시간 세션으로 계산한다. 트레이딩뷰 앱에서 연장거래와 야간거래를 켠 차트와 같다. 프리·애프터까지만 보려면 `--us-session extended`, 정규장만 보려면 `--us-session regular`를 쓴다. 스캐너 API 값은 정규장 기준이라, 이 조합은 screen 모드에서도 차트 시세로 계산한다.
 
 ## claude.ai 페이지 (자동 갱신)
 

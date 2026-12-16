@@ -403,7 +403,7 @@ $("#cta").onclick = ()=>{
   const w = [];
   if ((!S.tv_on || S.top_value>maxTop()) && S.lookback>1) w.push(`거래대금 ${maxTop()}위 밖 종목은 마지막 봉 신호만 보여요`);
   if (S.market.some(m=>m==="NASDAQ"||m==="NYSE") && S.timeframes.some(k=>/m$/.test(k)))
-    w.push(`미국 분·시간봉은 연장거래(프리·애프터마켓) 포함 기준이고, 거래대금 ${maxTop()}위 안 종목만 있어요`);
+    w.push(`미국 분·시간봉은 야간·연장거래 포함(트레이딩뷰 24시간 차트) 기준이고, 거래대금 ${maxTop()}위 안 종목만 있어요`);
   w.push("시세는 트레이딩뷰 기준이며 최대 20분 늦을 수 있어요");
   $("#rWarn").innerHTML = `<div class="warn">${w.map(x=>"· "+esc(x)).join("<br>")}</div>`;
   renderTabs(); renderList(); show("vResult");

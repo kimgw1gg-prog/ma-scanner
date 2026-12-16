@@ -34,9 +34,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--top-value", type=int,
                    help="거래대금 상위 N위 안만 (한국/미국 나라별, 고른 시장 안에서 당일 거래대금 순위)")
     p.add_argument("--include-etf", action="store_true", help="ETF/ETN 포함")
-    p.add_argument("--us-session", default="extended", choices=["extended", "regular"],
-                   help="미국 종목 분·시간봉 계산 기준. extended(기본): 프리·애프터마켓 포함 "
-                        "(트레이딩뷰 앱 기본값) / regular: 정규장만")
+    p.add_argument("--us-session", default="24h", choices=["24h", "extended", "regular"],
+                   help="미국 종목 분·시간봉 계산 기준. 24h(기본): 야간+프리+정규+애프터 "
+                        "(트레이딩뷰 앱 연장·야간거래 켠 차트) / extended: 프리·애프터까지 / regular: 정규장만")
     p.add_argument("--fast", type=int, default=50, help="단기 이평 (기본 50)")
     p.add_argument("--slow", type=int, default=200, help="장기 이평 (기본 200)")
     p.add_argument("-l", "--lookback", type=int, default=1,

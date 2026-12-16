@@ -247,16 +247,26 @@ class _WsClient:
 _local = threading.local()
 
 
-def session_for(symbol: str, tf: Timeframe, us_extended: bool = True) -> str:
-    """미국 종목의 분·시간봉은 연장거래(프리·애프터마켓) 포함이 트레이딩뷰 앱 기본값과 같다.
+# 미국 분·시간봉 기본 세션. 트레이딩뷰 앱에서 연장거래 + 야간거래(≈ 아이콘)를 켠 차트와 같다.
+#   24h      : 야간(20:00~04:00 ET) + 프리 + 정규 + 애프터, 4시간봉이 하루 6개
+#   extended : 프리 + 정규 + 애프터 (04:00~20:00 ET)
+#   regular  : 정규장 (09:30~16:00 ET)
+US_SESSIONS = ("24h", "extended", "regular")
+DEFAULT_US_SESSION = "24h"
+
+
+def session_for(symbol: str, tf: Timeframe, us_extended: bool | str = True) -> str:
+    """us_extended: True -> 기본 세션(24h), False -> regular, 문자열이면 그 세션.
     국내(KRX)는 연장 데이터가 없고, 일봉 이상은 정규장 기준."""
-    if us_extended and tf.is_intraday and not symbol.startswith("KRX:") and ":" in symbol:
-        return "extended"
-    return "regular"
+    if not (tf.is_intraday and not symbol.startswith("KRX:") and ":" in symbol):
+        return "regular"
+    if isinstance(us_extended, str):
+        return us_extended
+    return DEFAULT_US_SESSION if us_extended else "regular"
 
 
 def fetch_ohlcv(symbol: str, tf: Timeframe, bars: int = 400,
-                session: str | None = None, us_extended: bool = True) -> pd.DataFrame:
+                session: str | None = None, us_extended: bool | str = True) -> pd.DataFrame:
     """session 을 주지 않으면 session_for() 규칙을 따른다."""
     """symbol: 'KRX:005930' 또는 '005930'(KRX로 간주), 'NASDAQ:AAPL' 등."""
     if ":" not in symbol:

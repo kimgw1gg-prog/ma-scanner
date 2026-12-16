@@ -27,7 +27,7 @@ def scan_symbols(
     workers: int = 8,
     progress: bool = True,
     on_progress=None,
-    us_extended: bool = True,
+    us_extended: bool | str = True,
 ) -> tuple[pd.DataFrame, list[str]]:
     """universe: columns symbol, code, name
 

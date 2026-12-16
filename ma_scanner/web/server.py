@@ -60,7 +60,7 @@ def _params(body: dict) -> SimpleNamespace:
         lookback=max(1, min(int(body.get("lookback", 1)), 50)),
         kind=kind,
         confirmed=bool(body.get("confirmed")),
-        us_session="regular" if body.get("us_extended") is False else "extended",
+        us_session="regular" if body.get("us_extended") is False else "24h",
         workers=8,
     )
 

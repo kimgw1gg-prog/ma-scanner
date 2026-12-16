@@ -88,8 +88,8 @@ def resolve_source(args) -> str:
     return "chart"
 
 
-def _us_extended(args) -> bool:
-    return getattr(args, "us_session", "extended") == "extended"
+def _us_session(args) -> str:
+    return getattr(args, "us_session", None) or tradingview.DEFAULT_US_SESSION
 
 
 def run_screen(args, tfs, uni: pd.DataFrame, log=print, on_progress=None,
@@ -116,17 +116,18 @@ def run_screen(args, tfs, uni: pd.DataFrame, log=print, on_progress=None,
 def run_scan(args, tfs, log=print, on_progress=None) -> tuple[pd.DataFrame, list[str]]:
     """반환: (결과 DataFrame, 경고 목록)
 
-    미국 종목 분·시간봉은 기본으로 연장거래 포함(us_session=extended)으로 계산한다.
+    미국 종목 분·시간봉은 기본으로 야간·연장거래 포함(us_session=24h)으로 계산한다.
     스캐너 API 값은 정규장 기준이라, 이 조합은 screen 이어도 차트 시세로 계산한다.
     """
     uni = build_universe(args)
-    us_ext = _us_extended(args)
+    us_ses = _us_session(args)
+    us_ext = us_ses != "regular"
     if resolve_source(args) != "screen":
         log(f"{len(uni)}종목 x {len(tfs)}개 차트를 확인하고 있어요")
         return scan_symbols(
             uni, tfs, args.fast, args.slow, args.lookback,
             args.kind, args.confirmed, args.workers,
-            progress=on_progress is None, on_progress=on_progress, us_extended=us_ext,
+            progress=on_progress is None, on_progress=on_progress, us_extended=us_ses,
         )
 
     us = uni[~uni["symbol"].str.startswith("KRX:")]
@@ -141,7 +142,7 @@ def run_scan(args, tfs, log=print, on_progress=None) -> tuple[pd.DataFrame, list
                     skip={("america", t.key) for t in ext_tfs})
     warnings: list[str] = []
     if ext_tfs:
-        log(f"미국 {len(us)}종목 x {len(ext_tfs)}개 차트를 연장거래 포함으로 확인하고 있어요")
+        log(f"미국 {len(us)}종목 x {len(ext_tfs)}개 차트를 야간·연장거래 포함으로 확인하고 있어요")
         base = len(tfs) * 2 - len(ext_tfs)
 
         def prog_chart(done, total):
@@ -150,7 +151,7 @@ def run_scan(args, tfs, log=print, on_progress=None) -> tuple[pd.DataFrame, list
 
         ext, warnings = scan_symbols(
             us, ext_tfs, args.fast, args.slow, 1, args.kind, False, args.workers,
-            progress=on_progress is None, on_progress=prog_chart, us_extended=True,
+            progress=on_progress is None, on_progress=prog_chart, us_extended=us_ses,
         )
         if not ext.empty:
             df = pd.concat([df, ext], ignore_index=True) if not df.empty else ext
