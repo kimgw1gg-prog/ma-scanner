@@ -188,10 +188,10 @@ class _WsClient:
         j = json.dumps({"m": m, "p": p}, separators=(",", ":"))
         self.ws.send(f"~m~{len(j)}~m~{j}")
 
-    def bars(self, symbol: str, interval: str, n: int) -> pd.DataFrame:
+    def bars(self, symbol: str, interval: str, n: int, session: str = "regular") -> pd.DataFrame:
         cs = _rand("cs_")
         self._send("chart_create_session", [cs, ""])
-        sym = json.dumps({"symbol": symbol, "adjustment": "splits", "session": "regular"})
+        sym = json.dumps({"symbol": symbol, "adjustment": "splits", "session": session})
         self._send("resolve_symbol", [cs, "sym_1", "=" + sym])
         self._send("create_series", [cs, "s1", "s1", "sym_1", interval, n])
         rows = []
@@ -247,7 +247,17 @@ class _WsClient:
 _local = threading.local()
 
 
-def fetch_ohlcv(symbol: str, tf: Timeframe, bars: int = 400) -> pd.DataFrame:
+def session_for(symbol: str, tf: Timeframe, us_extended: bool = True) -> str:
+    """미국 종목의 분·시간봉은 연장거래(프리·애프터마켓) 포함이 트레이딩뷰 앱 기본값과 같다.
+    국내(KRX)는 연장 데이터가 없고, 일봉 이상은 정규장 기준."""
+    if us_extended and tf.is_intraday and not symbol.startswith("KRX:") and ":" in symbol:
+        return "extended"
+    return "regular"
+
+
+def fetch_ohlcv(symbol: str, tf: Timeframe, bars: int = 400,
+                session: str | None = None, us_extended: bool = True) -> pd.DataFrame:
+    """session 을 주지 않으면 session_for() 규칙을 따른다."""
     """symbol: 'KRX:005930' 또는 '005930'(KRX로 간주), 'NASDAQ:AAPL' 등."""
     if ":" not in symbol:
         symbol = "KRX:" + symbol
@@ -256,7 +266,8 @@ def fetch_ohlcv(symbol: str, tf: Timeframe, bars: int = 400) -> pd.DataFrame:
         try:
             if client is None:
                 client = _local.client = _WsClient()
-            return client.bars(symbol, tf.tv_interval, bars)
+            return client.bars(symbol, tf.tv_interval, bars,
+                               session or session_for(symbol, tf, us_extended))
         except Exception:
             if client is not None:
                 client.close()

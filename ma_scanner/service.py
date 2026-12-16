@@ -88,19 +88,24 @@ def resolve_source(args) -> str:
     return "chart"
 
 
-def run_screen(args, tfs, log=print, on_progress=None) -> pd.DataFrame:
-    uni = build_universe(args).set_index("symbol")
+def _us_extended(args) -> bool:
+    return getattr(args, "us_session", "extended") == "extended"
+
+
+def run_screen(args, tfs, uni: pd.DataFrame, log=print, on_progress=None,
+               skip: set | None = None) -> pd.DataFrame:
+    """skip: 건너뛸 (나라, 시간대키) 묶음"""
+    uni = uni.set_index("symbol")
     countries = sorted({"korea" if x.startswith("KRX:") else "america" for x in uni.index})
+    pairs = [(tf, c) for tf in tfs for c in countries if (c, tf.key) not in (skip or set())]
     frames = []
-    steps, step = len(tfs) * len(countries), 0
-    for tf in tfs:
+    for i, (tf, country) in enumerate(pairs, 1):
         log(f"{tf} 차트를 확인하고 있어요")
-        for country in countries:
-            frames.append(tradingview.screen_cross(
-                country, tf, args.fast, args.slow, args.kind, include_etf=args.include_etf))
-            step += 1
-            if on_progress:
-                on_progress(step, steps)
+        frames.append(tradingview.screen_cross(
+            country, tf, args.fast, args.slow, args.kind, include_etf=args.include_etf))
+        if on_progress:
+            on_progress(i, len(pairs))
+    frames = [f for f in frames if not f.empty]
     df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=RESULT_COLUMNS)
     df = df[df["symbol"].isin(uni.index)].copy()
     for col in ("name", "market", "currency", "value_traded"):
@@ -109,13 +114,44 @@ def run_screen(args, tfs, log=print, on_progress=None) -> pd.DataFrame:
 
 
 def run_scan(args, tfs, log=print, on_progress=None) -> tuple[pd.DataFrame, list[str]]:
-    """반환: (결과 DataFrame, 경고 목록)"""
-    if resolve_source(args) == "screen":
-        return run_screen(args, tfs, log, on_progress), []
+    """반환: (결과 DataFrame, 경고 목록)
+
+    미국 종목 분·시간봉은 기본으로 연장거래 포함(us_session=extended)으로 계산한다.
+    스캐너 API 값은 정규장 기준이라, 이 조합은 screen 이어도 차트 시세로 계산한다.
+    """
     uni = build_universe(args)
-    log(f"{len(uni)}종목 x {len(tfs)}개 차트를 확인하고 있어요")
-    return scan_symbols(
-        uni, tfs, args.fast, args.slow, args.lookback,
-        args.kind, args.confirmed, args.workers,
-        progress=on_progress is None, on_progress=on_progress,
-    )
+    us_ext = _us_extended(args)
+    if resolve_source(args) != "screen":
+        log(f"{len(uni)}종목 x {len(tfs)}개 차트를 확인하고 있어요")
+        return scan_symbols(
+            uni, tfs, args.fast, args.slow, args.lookback,
+            args.kind, args.confirmed, args.workers,
+            progress=on_progress is None, on_progress=on_progress, us_extended=us_ext,
+        )
+
+    us = uni[~uni["symbol"].str.startswith("KRX:")]
+    ext_tfs = [t for t in tfs if t.is_intraday] if us_ext and len(us) else []
+    n_chart = len(us) * len(ext_tfs)
+
+    def prog_screen(done, total):
+        if on_progress:
+            on_progress(done, total + n_chart)
+
+    df = run_screen(args, tfs, uni, log, prog_screen,
+                    skip={("america", t.key) for t in ext_tfs})
+    warnings: list[str] = []
+    if ext_tfs:
+        log(f"미국 {len(us)}종목 x {len(ext_tfs)}개 차트를 연장거래 포함으로 확인하고 있어요")
+        base = len(tfs) * 2 - len(ext_tfs)
+
+        def prog_chart(done, total):
+            if on_progress:
+                on_progress(base + done, base + total)
+
+        ext, warnings = scan_symbols(
+            us, ext_tfs, args.fast, args.slow, 1, args.kind, False, args.workers,
+            progress=on_progress is None, on_progress=prog_chart, us_extended=True,
+        )
+        if not ext.empty:
+            df = pd.concat([df, ext], ignore_index=True) if not df.empty else ext
+    return sort_results(df[RESULT_COLUMNS], [t.key for t in tfs]), warnings

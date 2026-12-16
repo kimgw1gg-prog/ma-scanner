@@ -60,6 +60,7 @@ def _params(body: dict) -> SimpleNamespace:
         lookback=max(1, min(int(body.get("lookback", 1)), 50)),
         kind=kind,
         confirmed=bool(body.get("confirmed")),
+        us_session="regular" if body.get("us_extended") is False else "extended",
         workers=8,
     )
 
@@ -126,7 +127,8 @@ def _chart(q: dict) -> dict:
     slow = int(q.get("slow", ["200"])[0])
     show = 120
     bars = slow + show + 10
-    df = tradingview.fetch_ohlcv(symbol, tf, bars)
+    us_ext = q.get("us_extended", ["1"])[0] != "0"
+    df = tradingview.fetch_ohlcv(symbol, tf, bars, us_extended=us_ext)
     close = df["close"].astype(float)
     fm = close.rolling(fast).mean()
     sm = close.rolling(slow).mean()

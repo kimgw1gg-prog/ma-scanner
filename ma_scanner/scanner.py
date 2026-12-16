@@ -27,6 +27,7 @@ def scan_symbols(
     workers: int = 8,
     progress: bool = True,
     on_progress=None,
+    us_extended: bool = True,
 ) -> tuple[pd.DataFrame, list[str]]:
     """universe: columns symbol, code, name
 
@@ -39,7 +40,7 @@ def scan_symbols(
     short: dict[str, int] = {}
 
     def work(row, tf: Timeframe):
-        df = tradingview.fetch_ohlcv(row.symbol, tf, bars)
+        df = tradingview.fetch_ohlcv(row.symbol, tf, bars, us_extended=us_extended)
         if confirmed_only and len(df) > 0:
             df = df.iloc[:-1]  # 진행 중인 마지막 봉 제외
         if len(df) < slow + 1:

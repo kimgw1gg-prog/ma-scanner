@@ -256,6 +256,10 @@ input{font:inherit;color:inherit}
           <button class="switch" id="confirmed" aria-label="완성된 봉만"></button>
         </div>
         <div class="row">
+          <div class="t">미국 연장거래 포함<small>분·시간봉을 프리·애프터마켓까지 넣어 계산해요 (트레이딩뷰 기본값)</small></div>
+          <button class="switch" id="usExt" aria-label="미국 연장거래 포함"></button>
+        </div>
+        <div class="row">
           <div class="t">ETF·ETN 포함</div>
           <button class="switch" id="etf" aria-label="ETF 포함"></button>
         </div>
@@ -333,7 +337,7 @@ const TF_LABEL = Object.fromEntries(TF.map(t=>[t.k,t.l]));
 
 const DEF = {source:"auto", timeframes:["60m","1d"], market:["KOSPI","KOSDAQ"], kind:"golden",
   lookback:1, top:"", fast:50, slow:200, confirmed:false, include_etf:false, symbols:"",
-  tv_on:true, top_value:100};
+  tv_on:true, top_value:100, us_extended:true};
 const MK_LABEL = {KOSPI:"코스피",KOSDAQ:"코스닥",NASDAQ:"나스닥",NYSE:"뉴욕",AMEX:"아멕스"};
 let S = Object.assign({}, DEF, JSON.parse(localStorage.getItem("mas.settings")||"{}"), {source:"auto"});
 let job = null, results = [], curTab = "all", sortMode = 0;
@@ -388,6 +392,7 @@ function render(){
   $("#confirmed").classList.toggle("on", S.confirmed);
   $("#etf").classList.toggle("on", S.include_etf);
   $("#tvOn").classList.toggle("on", S.tv_on);
+  $("#usExt").classList.toggle("on", S.us_extended);
   $("#topValue").disabled = !S.tv_on;
   if (document.activeElement !== $("#topValue")) $("#topValue").value = S.top_value;
 
@@ -401,6 +406,7 @@ $("#lbPlus").onclick=()=>{ S.lookback=Math.min(30,S.lookback+1); save(); render(
 $("#confirmed").onclick=()=>{ S.confirmed=!S.confirmed; save(); render(); };
 $("#etf").onclick=()=>{ S.include_etf=!S.include_etf; save(); render(); };
 $("#tvOn").onclick=()=>{ S.tv_on=!S.tv_on; save(); render(); };
+$("#usExt").onclick=()=>{ S.us_extended=!S.us_extended; save(); render(); };
 $("#topValue").oninput=()=>{ S.top_value = parseInt($("#topValue").value)||100; save(); };
 $("#moreBtn").onclick=()=>{ $("#moreBtn").classList.toggle("open"); $("#adv").classList.toggle("open"); };
 for (const id of ["top","fast","slow","symbols"]) {
@@ -546,7 +552,8 @@ async function openSheet(r){
   $("#axL").textContent = ""; $("#axR").textContent = "";
   $("#dim").classList.add("open"); $("#sheet").classList.add("open"); $("#sheet").scrollTop=0;
   try{
-    const q = new URLSearchParams({code:r.code, symbol:r.symbol||"", tf:r.timeframe, fast:p.fast, slow:p.slow});
+    const q = new URLSearchParams({code:r.code, symbol:r.symbol||"", tf:r.timeframe, fast:p.fast, slow:p.slow,
+      us_extended: p.us_session==="regular" ? "0" : "1"});
     const res = await fetch("/api/chart?"+q); const c = await res.json();
     if (!res.ok) throw new Error(c.error);
     drawChart(c);

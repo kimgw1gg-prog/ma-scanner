@@ -122,8 +122,11 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
             charts[f"{sym}|{tf.key}"] = _series(df, fast, slow, tf.is_intraday)
 
     # 3) 전 종목: 마지막 봉 크로스 (스캐너 API)
+    #    스캐너의 분·시간봉 이평은 정규장 기준이라, 연장거래로 계산하는 미국 분·시간봉은 건너뜀
     for tf in tfs:
         for country in COUNTRIES:
+            if country == "america" and tf.is_intraday:
+                continue
             hit = tradingview.screen_cross(country, tf, fast, slow, "both")
             hit = hit[hit["symbol"].isin(uni.index)]
             for r in hit.itertuples(index=False):
@@ -153,7 +156,7 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
         "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "elapsed": round(time.time() - t0, 1),
         "params": {"timeframes": [t.key for t in tfs], "top_value": top_value,
-                   "lookback": lookback, "fast": fast, "slow": slow,
+                   "lookback": lookback, "fast": fast, "slow": slow, "us_session": "extended",
                    "counts": {c: int((uni["country"] == c).sum()) for c in COUNTRIES}},
         "fails": fails,
         "rows": list(rows.values()),
