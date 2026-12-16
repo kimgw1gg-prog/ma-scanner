@@ -74,14 +74,24 @@ def _num(v, nd=4):
     return round(f, nd)
 
 
-def _series(df: pd.DataFrame, fast: int, slow: int, intraday: bool) -> dict:
+def _to_kst(idx, country: str):
+    """거래소 현지 시각 -> 한국 시각 (타임존 없음)"""
+    if country == "korea":
+        return idx
+    return (pd.DatetimeIndex(idx).tz_localize(TZ[country], ambiguous="NaT", nonexistent="NaT")
+            .tz_convert("Asia/Seoul").tz_localize(None))
+
+
+def _series(df: pd.DataFrame, fast: int, slow: int, intraday: bool, country: str = "korea") -> dict:
+    """상세 차트용. 분·시간봉 시각은 한국 시간으로."""
     close = df["close"].astype(float)
     fm = close.rolling(fast).mean()
     sm = close.rolling(slow).mean()
     tail = slice(max(0, len(df) - CHART_BARS), len(df))
     fmt = "%m/%d %H:%M" if intraday else "%Y/%m/%d"
+    idx = _to_kst(df.index[tail], country) if intraday else df.index[tail]
     return {
-        "t": [t.strftime(fmt) for t in df.index[tail]],
+        "t": ["" if pd.isna(t) else t.strftime(fmt) for t in idx],
         "c": [_num(v) for v in close.iloc[tail]],
         "f": [_num(v) for v in fm.iloc[tail]],
         "s": [_num(v) for v in sm.iloc[tail]],
@@ -183,7 +193,7 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
             for s in sigs:
                 add(sym, tf, s.kind, s.bars_ago, s.cross_time, s.close, price,
                     s.fast_ma, s.slow_ma, "chart")
-            charts[f"{sym}|{tf.key}"] = _series(df, fast, slow, tf.is_intraday)
+            charts[f"{sym}|{tf.key}"] = _series(df, fast, slow, tf.is_intraday, _country(sym))
 
     # 3) 전 종목: 마지막 봉 크로스 (스캐너 API)
     #    스캐너의 분·시간봉 이평은 정규장 기준이라, 야간·연장거래로 계산하는 미국 분·시간봉은 건너뜀
@@ -216,7 +226,11 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
             r["d"] = d
             # 봉이 끝나는 시각 (유닉스 초). 지금 봉/시각 없음은 None
             if r["at"] is not None and tf.is_intraday:
-                r["ts"] = _epoch(r["at"], _country(r["symbol"])) + tf.minutes * 60
+                c = _country(r["symbol"])
+                r["ts"] = _epoch(r["at"], c) + tf.minutes * 60
+                if c != "korea":  # 화면에는 한국 시간으로
+                    r["kst"] = pd.Timestamp(r["ts"] - tf.minutes * 60, unit="s", tz="UTC") \
+                        .tz_convert("Asia/Seoul").tz_localize(None).isoformat()
     log(f"결과 {len(rows)}건")
 
     # 4) 스캐너로만 잡힌 종목의 상세 차트
@@ -228,7 +242,7 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
     def chart_job(sym, tfk):
         tf = tf_map[tfk]
         df = tradingview.fetch_ohlcv(sym, tf, slow + CHART_BARS)
-        return sym, tfk, _series(df, fast, slow, tf.is_intraday)
+        return sym, tfk, _series(df, fast, slow, tf.is_intraday, _country(sym))
 
     with ThreadPoolExecutor(max_workers=workers) as ex:
         for fut in as_completed([ex.submit(chart_job, s, t) for s, t in need]):
