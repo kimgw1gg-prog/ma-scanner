@@ -219,10 +219,8 @@ input{font:inherit;color:inherit}
       <div class="field">
         <div class="label">어느 시장이요?</div>
         <div class="chips" id="markets">
-          <button class="chip" data-v="KOSPI">코스피</button>
-          <button class="chip" data-v="KOSDAQ">코스닥</button>
-          <button class="chip" data-v="NASDAQ">나스닥</button>
-          <button class="chip" data-v="NYSE">뉴욕</button>
+          <button class="chip" data-v="KR">한국 증시</button>
+          <button class="chip" data-v="US">미국 증시</button>
         </div>
       </div>
 
@@ -258,12 +256,10 @@ input{font:inherit;color:inherit}
       </div>
       <div class="field">
         <div class="label">언제 생긴 신호까지 볼까요?</div>
-        <div class="stepper">
-          <div class="val" id="lbVal"></div>
-          <div class="btns">
-            <button id="lbMinus" aria-label="줄이기">−</button>
-            <button id="lbPlus" aria-label="늘리기">+</button>
-          </div>
+        <div class="seg" id="days">
+          <button data-v="1">오늘</button>
+          <button data-v="3">최근 3일</button>
+          <button data-v="5">최근 5일</button>
         </div>
         <div class="hint" id="lbHint"></div>
       </div>
@@ -326,7 +322,9 @@ const TF_LABEL = Object.fromEntries(TF_ALL.map(t=>[t.k,t.l]));
 const MK_LABEL = {KOSPI:"코스피",KOSDAQ:"코스닥",NASDAQ:"나스닥",NYSE:"뉴욕",AMEX:"아멕스"};
 const SORTS = ["최근 신호순","거래대금 순","이격 큰 순","이름순"];
 const KRW_PER_USD = 1400;  // 한·미 거래대금 정렬용 대략 환산
-const DEF = {timeframes:["60m","1d"], market:["KOSPI","KOSDAQ"], kind:"golden", lookback:3, tv_on:true, top_value:100, mode:"cross", trend:"up"};
+const REGIONS = {KR:["KOSPI","KOSDAQ"], US:["NASDAQ","NYSE"]};
+const REGION_LABEL = {KR:"한국 증시", US:"미국 증시"};
+const DEF = {timeframes:["60m","1d"], market:["KOSPI","KOSDAQ"], kind:"golden", days:1, tv_on:true, top_value:100, mode:"cross", trend:"up"};
 const TREND_LABEL = {up:"상승 추세", down:"하락 추세", mix:"차트마다 달라요", none:"데이터 부족"};
 const TREND_SORTS = ["거래대금 순","등락률 순","이름순"];
 
@@ -383,7 +381,18 @@ function stamp(iso){
   return `${d.getMonth()+1}월 ${d.getDate()}일 ${d.getHours()}:${String(d.getMinutes()).padStart(2,"0")}`;
 }
 const maxTop = () => D ? D.params.top_value : 300;
-const maxLb = () => D ? D.params.lookback : 10;
+const maxDays = () => D && D.params.days ? D.params.days : 5;
+const regions = () => Object.keys(REGIONS).filter(k=>REGIONS[k].some(m=>S.market.includes(m)));
+const regionTxt = () => regions().map(k=>REGION_LABEL[k]).join("·");
+// 마지막 거래일(오늘) 표시: 한국 12월 16일
+function dayTxt(){
+  const td = D && D.params.trade_days; if (!td) return "";
+  const f = iso => { const [y,m,d] = iso.split("-").map(Number); return `${m}월 ${d}일`; };
+  const n = Math.min(S.days, maxDays());
+  return regions().map(k=>{ const v = td[k==="KR"?"korea":"america"]||[]; if(!v.length) return "";
+    const a = v[Math.max(0, v.length-n)], b = v[v.length-1];
+    return `${k==="KR"?"한국":"미국"} ${n>1 ? f(a)+"~"+f(b) : f(b)}`; }).filter(Boolean).join(" · ");
+}
 
 /* ---------- 설정 ---------- */
 function render(){
@@ -396,7 +405,10 @@ function render(){
     S.timeframes.sort((a,b)=>TF_ALL.findIndex(x=>x.k===a)-TF_ALL.findIndex(x=>x.k===b));
     save(); render(); });
 
-  document.querySelectorAll("#markets .chip").forEach(b=>b.classList.toggle("on", S.market.includes(b.dataset.v)));
+  S.market = S.market.filter(m=>Object.values(REGIONS).flat().includes(m));
+  for (const k of regions()) for (const m of REGIONS[k]) if (!S.market.includes(m)) S.market.push(m);
+  if (!S.market.length) S.market = REGIONS.KR.slice();
+  document.querySelectorAll("#markets .chip").forEach(b=>b.classList.toggle("on", regions().includes(b.dataset.v)));
   const tm = S.mode==="trend";
   document.querySelectorAll("#mode button").forEach(b=>b.classList.toggle("on", b.dataset.v===S.mode));
   document.querySelectorAll("#trendSel button").forEach(b=>b.classList.toggle("on", b.dataset.v===S.trend));
@@ -409,12 +421,13 @@ function render(){
     + (S.top_value>maxTop() ? `. 거래대금 ${maxTop()}위까지만 있어요` : "");
   document.querySelectorAll("#kind button").forEach(b=>b.classList.toggle("on", b.dataset.v===S.kind));
 
-  S.lookback = Math.min(Math.max(1,S.lookback), maxLb());
-  $("#lbVal").innerHTML = S.lookback===1 ? `마지막 봉<span>에서</span>` : `최근 ${S.lookback}<span>봉 이내</span>`;
-  $("#lbMinus").disabled = S.lookback<=1;
-  $("#lbPlus").disabled = S.lookback>=maxLb();
-  $("#lbHint").textContent = (!S.tv_on || S.top_value>maxTop()) && S.lookback>1
-    ? `거래대금 ${maxTop()}위 밖 종목은 마지막 봉 신호만 있어요` : "";
+  if (![1,3,5].includes(S.days)) S.days = 1;
+  document.querySelectorAll("#days button").forEach(b=>b.classList.toggle("on", +b.dataset.v===S.days));
+  const h = [];
+  if (D) h.push(`거래일 기준이에요 (${dayTxt()})`);
+  if (S.timeframes.some(k=>k==="1w"||k==="1M")) h.push("주봉·월봉은 지금 봉에서 난 신호만 봐요");
+  if (!S.tv_on || S.top_value>maxTop()) h.push(`거래대금 ${maxTop()}위 밖 종목은 마지막 봉 신호만 있어요`);
+  $("#lbHint").textContent = h.join(". ");
 
   $("#tvOn").classList.toggle("on", S.tv_on);
   $("#topValue").disabled = !S.tv_on && !tm;
@@ -427,14 +440,14 @@ function render(){
   if (tm && D && !D.stocks) $("#cta").disabled = true;
 }
 document.querySelectorAll("#markets .chip").forEach(b=>b.onclick=()=>{
-  const i=S.market.indexOf(b.dataset.v);
-  if(i>=0){ if(S.market.length===1) return toast("시장은 하나 이상 골라주세요"); S.market.splice(i,1); } else S.market.push(b.dataset.v);
+  const g = REGIONS[b.dataset.v], on = regions().includes(b.dataset.v);
+  if (on){ if (regions().length===1) return toast("시장은 하나 이상 골라주세요"); S.market = S.market.filter(m=>!g.includes(m)); }
+  else S.market.push(...g);
   save(); render(); });
 document.querySelectorAll("#kind button").forEach(b=>b.onclick=()=>{ S.kind=b.dataset.v; save(); render(); });
 document.querySelectorAll("#mode button").forEach(b=>b.onclick=()=>{ S.mode=b.dataset.v; save(); render(); });
 document.querySelectorAll("#trendSel button").forEach(b=>b.onclick=()=>{ S.trend=b.dataset.v; save(); render(); });
-$("#lbMinus").onclick=()=>{ S.lookback--; save(); render(); };
-$("#lbPlus").onclick=()=>{ S.lookback++; save(); render(); };
+document.querySelectorAll("#days button").forEach(b=>b.onclick=()=>{ S.days=+b.dataset.v; save(); render(); });
 $("#tvOn").onclick=()=>{ S.tv_on=!S.tv_on; save(); render(); };
 $("#topValue").oninput=()=>{ S.top_value = Math.max(1, parseInt($("#topValue").value)||100); save(); render(); };
 
@@ -456,19 +469,21 @@ function filter(){
   const lim = S.tv_on ? S.top_value : Infinity;
   return D.rows.filter(r => tfs.has(r.tf) && mk.has(r.market)
     && (S.kind==="both" || r.signal===S.kind)
-    && r.ago < S.lookback && r.rank <= lim);
+    && (r.d ?? r.ago) < S.days && r.rank <= lim);
 }
 $("#cta").onclick = ()=>{
   if (!D) return;
   if (S.mode==="trend") return runTrend();
   results = filter(); curTab = "all";
   const word = {golden:"골든크로스",dead:"데드크로스",both:"크로스"}[S.kind];
-  $("#rWhen").textContent = `${S.market.map(m=>MK_LABEL[m]).join("·")}${S.tv_on?` · 거래대금 ${S.top_value}위 안`:""} · ${stamp(D.updated_at)} 기준`;
+  $("#rWhen").textContent = `${regionTxt()}${S.tv_on?` · 거래대금 ${S.top_value}위 안`:""} · ${S.days===1?"오늘":`최근 ${S.days}일`} (${dayTxt()})`;
   $("#rTotal").innerHTML = results.length
     ? `${word} <em class="${S.kind==='dead'?'dead':''}">${results.length}개</em>를 찾았어요`
     : `조건에 맞는 종목이 없어요`;
   const w = [];
-  if ((!S.tv_on || S.top_value>maxTop()) && S.lookback>1) w.push(`거래대금 ${maxTop()}위 밖 종목은 마지막 봉 신호만 보여요`);
+  w.push(`${stamp(D.updated_at)}에 받은 데이터예요. 날짜는 거래일 기준이고, 미국은 저녁 8시(뉴욕) 야간거래부터 다음 거래일로 쳐요`);
+  if (!S.tv_on || S.top_value>maxTop()) w.push(`거래대금 ${maxTop()}위 밖 종목은 마지막 봉 신호만 보여요`);
+  if (S.timeframes.some(k=>k==="1w"||k==="1M")) w.push("주봉·월봉은 지금 봉에서 난 신호만 보여요");
   if (S.market.some(m=>m==="NASDAQ"||m==="NYSE") && S.timeframes.some(k=>/m$/.test(k)))
     w.push(`미국 분·시간봉은 야간·연장거래 포함(트레이딩뷰 24시간 차트) 기준이고, 거래대금 ${maxTop()}위 안 종목만 있어요`);
   w.push("시세는 트레이딩뷰 기준이며 최대 20분 늦을 수 있어요");
@@ -484,7 +499,8 @@ function renderTabs(){
 }
 function sorted(){
   const rows = curTab==="all" ? results.slice() : results.filter(r=>r.tf===curTab);
-  if (sortMode===0) rows.sort((a,b)=>a.ago-b.ago || krw(b)-krw(a));
+  const tkey = r => r.at ? Date.parse(r.at) + (r.currency==="USD" ? 14*36e5 : 0) : Infinity;  // 대략 한국 시각으로 맞춰 비교
+  if (sortMode===0) rows.sort((a,b)=>(a.d??a.ago)-(b.d??b.ago) || tkey(b)-tkey(a) || krw(b)-krw(a));
   if (sortMode===1) rows.sort((a,b)=>krw(b)-krw(a));
   if (sortMode===2) rows.sort((a,b)=>Math.abs(gapPct(b))-Math.abs(gapPct(a)));
   if (sortMode===3) rows.sort((a,b)=>(a.name||a.code).localeCompare(b.name||b.code,"ko"));
@@ -501,7 +517,7 @@ function renderList(){
   }
   $("#rList").innerHTML = rows.map(r=>{
     const g = gapPct(r);
-    const when = r.ago===0 ? `<span class="badge ${r.signal==='dead'?'dead':'now'}">방금</span>` : `· ${r.ago}봉 전`;
+    const when = r.ago===0 ? `<span class="badge ${r.signal==='dead'?'dead':'now'}">지금 봉</span>` : `· ${r.at ? shortTime(r.at, r.tf) : r.ago+"봉 전"}`;
     const sig = S.kind==="both" ? (r.signal==="golden"?"골든 · ":"데드 · ") : "";
     return `<button class="item" data-i="${D.rows.indexOf(r)}">
       ${avatarHtml(r)}
@@ -516,9 +532,9 @@ function renderList(){
 $("#sortBtn").onclick = ()=>{ sortMode=(sortMode+1)%(S.mode==="trend"?TREND_SORTS:SORTS).length; renderList(); };
 $("#copyBtn").onclick = async ()=>{
   if (S.mode==="trend") return copyTrend();
-  const head = ["시장","코드","종목명","차트","신호","N봉전","현재가","통화","50선","200선","거래대금순위"];
+  const head = ["시장","코드","종목명","차트","신호","발생시각(현지)","N봉전","현재가","통화","50선","200선","거래대금순위"];
   const lines = [head.join("\t"), ...sorted().map(r=>[MK_LABEL[r.market]||r.market, r.code, r.name, TF_LABEL[r.tf]||r.tf,
-    r.signal==="golden"?"골든":"데드", r.ago, r.price ?? r.close, r.currency, r.fast, r.slow, r.rank].join("\t"))];
+    r.signal==="golden"?"골든":"데드", r.at ? r.at.replace("T"," ").slice(0,16) : "지금 봉", r.ago, r.price ?? r.close, r.currency, r.fast, r.slow, r.rank].join("\t"))];
   try { await navigator.clipboard.writeText(lines.join("\n")); toast("복사했어요. 엑셀에 붙여넣을 수 있어요"); }
   catch(e) { toast("복사하지 못했어요"); }
 };
@@ -531,6 +547,18 @@ let sy=null;
 $("#sheet").addEventListener("touchstart",e=>{sy=e.touches[0].clientY},{passive:true});
 $("#sheet").addEventListener("touchend",e=>{ if(sy!=null && e.changedTouches[0].clientY-sy>80 && $("#sheet").scrollTop<=0) closeSheet(); sy=null; });
 
+// 상세 차트는 시간대별 파일(charts-<tf>.json)로 나눠 두고, 처음 열 때 받는다
+const CH = {}; let cur = null;
+function loadCharts(tf){
+  if (D && D.charts) return Promise.resolve(D.charts);  // 예전 형식
+  return CH[tf] || (CH[tf] = fetch(`charts-${tf}.json`, {cache:"no-store"})
+    .then(r=>r.ok ? r.json() : null).catch(()=>null).then(j=>{ if(!j) delete CH[tf]; return j; }));
+}
+// 목록용 짧은 시각: 분·시간봉 12/16 14:35, 그 밖 12/16
+function shortTime(iso, tf){
+  const [d, t] = iso.split("T"); const [, m, dd] = d.split("-").map(Number);
+  return /m$/.test(tf) ? `${m}/${dd} ${t.slice(0,5)}` : `${m}/${dd}`;
+}
 function fmtTime(iso, tf){
   const d = new Date(iso);
   const md = `${d.getMonth()+1}월 ${d.getDate()}일`;
@@ -547,7 +575,7 @@ function openSheet(r){
   const g = gapPct(r);
   const when = r.at ? fmtTime(r.at, r.tf) : "가장 최근 봉";
   const kv = [
-    ["신호가 난 때", r.ago===0 ? `${when} (방금)` : `${when} (${r.ago}봉 전)`],
+    ["신호가 난 때", r.ago===0 ? `${when} (지금 봉)` : `${when} (${r.ago}봉 전)`],
     [`${p.fast}선`, num(r.fast)], [`${p.slow}선`, num(r.slow)],
     ["신호 때 종가", price(r.close, r.currency)],
     ["거래대금", `${money(r.vt, r.currency)} · ${r.currency==="USD"?"미국":"한국"} ${r.rank}위`],
@@ -560,7 +588,9 @@ function openSheet(r){
   $("#sNaver").href = `https://m.stock.naver.com/domestic/stock/${encodeURIComponent(r.code)}/total`;
   $("#sTv").href = `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(r.symbol)}`;
   $("#dim").classList.add("open"); $("#sheet").classList.add("open"); $("#sheet").scrollTop=0;
-  drawChart(D.charts[`${r.symbol}|${r.tf}`]);
+  $("#sChart").innerHTML = `<div class="ld">차트를 불러오고 있어요</div>`;
+  const key = `${r.symbol}|${r.tf}`; cur = key;
+  loadCharts(r.tf).then(c=>{ if (cur===key) drawChart(c && c[key]); });
 }
 function drawChart(c){
   $("#axL").textContent = ""; $("#axR").textContent = "";
@@ -610,7 +640,7 @@ function runTrend(){
   tResults = D.stocks.filter(s=>mk.has(s.market) && s.rank<=lim).map(s=>Object.assign({}, s, {ov: overall(s)}));
   curTab = S.trend; sortMode = 0;
   const n = k => tResults.filter(s=>s.ov===k).length;
-  $("#rWhen").textContent = `${S.market.map(m=>MK_LABEL[m]).join("·")} · 거래대금 ${lim}위 안 · ${S.timeframes.map(k=>TF_LABEL[k]).join("·")} · ${stamp(D.updated_at)} 기준`;
+  $("#rWhen").textContent = `${regionTxt()} · 거래대금 ${lim}위 안 · ${S.timeframes.map(k=>TF_LABEL[k]).join("·")} · ${stamp(D.updated_at)} 기준`;
   $("#rTotal").innerHTML = `${tResults.length}종목 중 <em>상승 ${n("up")}</em> · <em class="dead">하락 ${n("down")}</em>`;
   const mas = D.trend_mas || [20,50,100,200];
   const w = [`정배열(상승): ${mas.join("선 > ")}선, 역배열(하락): ${mas.join("선 < ")}선`];

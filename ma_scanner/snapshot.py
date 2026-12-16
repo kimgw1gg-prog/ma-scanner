@@ -3,10 +3,10 @@
 python -m ma_scanner.snapshot --out site/data.json
 
 담는 것
-- 거래대금 상위 종목(나라별 --top-value, 기본 300): 시간대별로 최근 --lookback 봉 안의
-  골든/데드크로스 (차트 시세로 직접 계산)
+- 거래대금 상위 종목(나라별 --top-value, 기본 300): 시간대별 골든/데드크로스 (차트 시세로 직접 계산)
+  분·시간봉·일봉은 최근 5거래일, 주·월봉은 지금 봉. 행마다 d = 며칠 전 거래일(0 = 마지막 거래일)
 - 전 종목: 시간대별로 '마지막 봉'에서 난 크로스 (스캐너 API)
-- 결과 종목마다 최근 120봉 종가/50선/200선 (상세 차트용)
+- 결과 종목마다 최근 120봉 종가/50선/200선 (상세 차트용) -> 같은 폴더의 charts-<tf>.json
 - 종목마다 나라별 거래대금 순위(vt_rank) -> 페이지에서 'N위 안' 필터
 - 회사 로고 SVG -> 같은 폴더의 logos.json ({logoid: svg}). 종목에는 logo(=logoid)만 둔다
 - 거래대금 상위 종목의 시간대별 이평 배열(trend): 50선 > 200선 정배열(up),
@@ -32,6 +32,26 @@ from .timeframes import parse_timeframe
 COUNTRIES = {"korea": ["KOSPI", "KOSDAQ"], "america": ["NASDAQ", "NYSE"]}
 CHART_BARS = 120
 TREND_MAS = (50, 200)
+DAYS = 5   # 신호를 담는 기간: 최근 5거래일 (페이지에서 오늘/3일/5일로 거름)
+
+
+def _country(sym: str) -> str:
+    return "korea" if sym.startswith("KRX:") else "america"
+
+
+def _trade_date(ts, country: str):
+    """봉 시각 -> 거래일. 미국 24시간 세션은 저녁 8시(ET)부터 다음 거래일이다."""
+    ts = pd.Timestamp(ts)
+    if country == "america":
+        ts = ts + pd.Timedelta(hours=4)
+    return ts.date()
+
+
+def _bars_needed(tf, slow: int, lookback: int) -> int:
+    """분·시간봉은 최근 DAYS+1일 치(하루 24시간 기준)를 덮을 만큼, 그 밖은 lookback 봉."""
+    if tf.is_intraday:
+        return min(5000, slow + CHART_BARS + math.ceil((DAYS + 1) * 1440 / tf.minutes))
+    return slow + lookback + CHART_BARS
 
 
 def _num(v, nd=4):
@@ -94,6 +114,7 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
     charts: dict[str, dict] = {}
     trend: dict[str, dict] = {}   # sym -> {tf: [state, ma50, ma200, close]}
     daily: dict[str, tuple] = {}  # sym -> (종가, 전일 대비 %)
+    cal: dict[str, set] = {c: set() for c in COUNTRIES}  # 나라별 거래일 (받은 봉에서 모음)
 
     def add(sym, tf, sig_kind, bars_ago, cross_time, close, price, fm, sm, src):
         key = (sym, tf.key, sig_kind, bars_ago)
@@ -116,7 +137,7 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
     log(f"차트 계산: {len(top)}종목 x {len(tfs)}개 = {len(jobs)}건")
 
     def work(sym, tf):
-        df = tradingview.fetch_ohlcv(sym, tf, slow + lookback + CHART_BARS)
+        df = tradingview.fetch_ohlcv(sym, tf, _bars_needed(tf, slow, lookback))
         return sym, tf, df
 
     fails = 0
@@ -138,9 +159,12 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
                                                          _num(close.iloc[-1])]
                 if tf.key == "1d" and len(close) >= 2:
                     daily[sym] = (_num(close.iloc[-1]), _num((close.iloc[-1] / close.iloc[-2] - 1) * 100, 2))
+            if tf.is_intraday or tf.key == "1d":
+                c = _country(sym)
+                cal[c].update(_trade_date(t, c) for t in df.index[-(DAYS + 2) * 300:])
             if len(df) < slow + 1:
                 continue
-            sigs = find_crosses(df, fast, slow, lookback, "both")
+            sigs = find_crosses(df, fast, slow, len(df) if tf.is_intraday else lookback, "both")
             if not sigs:
                 continue
             price = float(df["close"].iloc[-1])
@@ -160,12 +184,31 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
             for r in hit.itertuples(index=False):
                 add(r.symbol, tf, r.signal, 0, None, r.close, r.price,
                     r.fast_ma, r.slow_ma, "screen")
+    # 며칠 전 거래일인지(d) 매기고, 최근 DAYS거래일 밖은 버린다
+    days = {c: sorted(v) for c, v in cal.items()}
+    tf_map = {t.key: t for t in tfs}
+    for key in list(rows):
+        r = rows[key]
+        tf = tf_map[r["tf"]]
+        if r["at"] is None or r["ago"] == 0:
+            d = 0   # 지금 봉 (스캐너 결과 포함)
+        elif tf.is_intraday or tf.key == "1d":
+            c = _country(r["symbol"])
+            dt = _trade_date(r["at"], c)
+            d = sum(1 for x in days[c] if x > dt)
+        else:
+            d = DAYS  # 주·월봉은 지금 봉만
+        if d >= DAYS:
+            del rows[key]
+        else:
+            r["d"] = d
     log(f"결과 {len(rows)}건")
 
     # 4) 스캐너로만 잡힌 종목의 상세 차트
     need = {(r["symbol"], r["tf"]) for r in rows.values()
             if f"{r['symbol']}|{r['tf']}" not in charts}
-    tf_map = {t.key: t for t in tfs}
+    keep = {f"{r['symbol']}|{r['tf']}" for r in rows.values()}
+    charts = {k: v for k, v in charts.items() if k in keep}
 
     def chart_job(sym, tfk):
         tf = tf_map[tfk]
@@ -184,8 +227,10 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
         "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "elapsed": round(time.time() - t0, 1),
         "params": {"timeframes": [t.key for t in tfs], "top_value": top_value,
-                   "lookback": lookback, "fast": fast, "slow": slow, "us_session": tradingview.DEFAULT_US_SESSION,
-                   "counts": {c: int((uni["country"] == c).sum()) for c in COUNTRIES}},
+                   "lookback": lookback, "days": DAYS, "fast": fast, "slow": slow, "us_session": tradingview.DEFAULT_US_SESSION,
+                   "counts": {c: int((uni["country"] == c).sum()) for c in COUNTRIES},
+                   # 나라별 최근 거래일 (마지막이 '오늘')
+                   "trade_days": {c: [x.isoformat() for x in v[-DAYS:]] for c, v in days.items()}},
         "fails": fails,
         "rows": list(rows.values()),
         "charts": charts,
@@ -246,6 +291,13 @@ def main(argv=None) -> int:
         logo_path = os.path.join(os.path.dirname(a.out) or ".", "logos.json")
         _write_json(logo_path, fetch_logos(data, a.workers, log))
         log(f"저장: {logo_path} ({os.path.getsize(logo_path)/1024:.0f} KB)")
+    # 상세 차트는 종목을 열 때만 쓰니 시간대별 파일로 따로 (charts-<tf>.json)
+    charts = data.pop("charts")
+    for tf in tfs:
+        part = {k: v for k, v in charts.items() if k.endswith("|" + tf.key)}
+        path = os.path.join(os.path.dirname(a.out) or ".", f"charts-{tf.key}.json")
+        _write_json(path, part)
+        log(f"저장: {path} ({os.path.getsize(path)/1024:.0f} KB)")
     _write_json(a.out, data)
     log(f"저장: {a.out} ({os.path.getsize(a.out)/1024:.0f} KB, {data['elapsed']}초, 실패 {data['fails']}건)")
     return 0

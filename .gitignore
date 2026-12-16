@@ -6,3 +6,5 @@ site/data.json
 site/data.json.tmp
 site/logos.json
 site/logos.json.tmp
+site/charts-*.json
+site/charts-*.json.tmp
