@@ -89,13 +89,13 @@ def _kr_market(indexes) -> str | None:
 
 def list_symbols(country: str = "korea", include_etf: bool = False) -> pd.DataFrame:
     """시가총액 순 종목 목록.
-    columns: symbol, code, name, market, currency, value_traded(당일 거래대금)
+    columns: symbol, code, name, market, currency, value_traded(당일 거래대금), logoid
 
     국내는 지수 소속으로 KOSPI/KOSDAQ 를 구분한다. 우선주처럼 지수에 없는
     종목은 보통주 코드(끝자리 0)의 시장을 따르고, 그래도 모르면 None.
     미국은 거래소(NASDAQ/NYSE/AMEX)가 곧 시장.
     """
-    cols = ["name", "description", "exchange", "currency", "Value.Traded"]
+    cols = ["name", "description", "exchange", "currency", "Value.Traded", "logoid"]
     if country == "korea":
         cols.append("indexes")
     df = scan(country, cols, _filters(country, include_etf))
@@ -110,6 +110,7 @@ def list_symbols(country: str = "korea", include_etf: bool = False) -> pd.DataFr
         "market": market,
         "currency": df["currency"].values,
         "value_traded": pd.to_numeric(df["Value.Traded"], errors="coerce").values,
+        "logoid": [x if isinstance(x, str) and x else None for x in df["logoid"]],
     })
     if country == "korea":
         known = dict(zip(out["code"], out["market"]))
@@ -117,6 +118,23 @@ def list_symbols(country: str = "korea", include_etf: bool = False) -> pd.DataFr
             m or known.get(c[:-1] + "0") for c, m in zip(out["code"], out["market"])
         ]
     return out
+
+
+LOGO_URL = "https://s3-symbol-logo.tradingview.com/{}.svg"
+_LOGO_ID = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,120}$")
+
+
+def fetch_logo(logoid: str) -> str | None:
+    """회사 로고 SVG 원문. 없거나 이상하면 None."""
+    if not logoid or not _LOGO_ID.match(logoid) or ".." in logoid:
+        return None
+    r = requests.get(LOGO_URL.format(logoid), headers={"User-Agent": HEADERS["User-Agent"]}, timeout=15)
+    if r.status_code != 200 or "svg" not in r.headers.get("Content-Type", ""):
+        return None
+    text = r.text.strip()
+    if len(text) > 60_000 or "<svg" not in text[:500]:
+        return None
+    return text
 
 
 def screen_cross(country: str, tf: Timeframe, fast: int = 50, slow: int = 200,

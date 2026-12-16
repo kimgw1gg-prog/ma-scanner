@@ -126,6 +126,8 @@ input{font:inherit;color:inherit}
 .avatar{width:42px;height:42px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:16px}
 .item .mid{flex:1;min-width:0}
 .item .nm{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.avatar.logo{background:var(--fill);overflow:hidden}
+.avatar.logo img{width:100%;height:100%;display:block;object-fit:cover}
 .item .nm .co{font-weight:500;color:var(--text3);font-size:14px;margin-left:2px}
 .item .sb{font-size:13px;color:var(--text3);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .item .rt{text-align:right;flex:none}
@@ -351,6 +353,21 @@ const krw = r => (r.vt||0) * (r.currency==="USD" ? KRW_PER_USD : 1);
 const isUS = r => r.currency==="USD";
 const nameHtml = r => isUS(r) ? `${esc(r.code)} <span class="co">${esc(r.name||"")}</span>` : esc(r.name||r.code);
 const avatarTxt = r => isUS(r) ? String(r.code).slice(0,2) : (r.name||r.code).slice(0,1);
+// 회사 로고: logos.json 의 SVG 를 blob URL 로 (페이지는 외부 이미지를 못 불러온다)
+const LOGO = {};
+const avatarHtml = r => LOGO[r.logo]
+  ? `<div class="avatar logo"><img src="${LOGO[r.logo]}" alt="" loading="lazy"></div>`
+  : `<div class="avatar" style="background:${color(r.code)}">${esc(avatarTxt(r))}</div>`;
+async function loadLogos(){
+  try {
+    const res = await fetch("logos.json", {cache:"no-store"});
+    if (!res.ok) return;
+    const j = await res.json();
+    for (const [k, svg] of Object.entries(j))
+      if (typeof svg === "string") LOGO[k] = URL.createObjectURL(new Blob([svg], {type:"image/svg+xml"}));
+    if (view === "vResult") renderList();
+  } catch(e) {}
+}
 function color(code){
   const pal = ["#3182F6","#F04452","#00C471","#FE9800","#8B5CF6","#14B8A6","#EC4899","#6366F1","#64748B"];
   let h=0; for (const c of String(code)) h=(h*31+c.charCodeAt(0))>>>0; return pal[h%pal.length];
@@ -487,7 +504,7 @@ function renderList(){
     const when = r.ago===0 ? `<span class="badge ${r.signal==='dead'?'dead':'now'}">방금</span>` : `· ${r.ago}봉 전`;
     const sig = S.kind==="both" ? (r.signal==="golden"?"골든 · ":"데드 · ") : "";
     return `<button class="item" data-i="${D.rows.indexOf(r)}">
-      <div class="avatar" style="background:${color(r.code)}">${esc(avatarTxt(r))}</div>
+      ${avatarHtml(r)}
       <div class="mid"><div class="nm">${nameHtml(r)}</div>
         <div class="sb"><span class="mk">${esc(MK_LABEL[r.market]||r.market)}</span>${sig}${TF_LABEL[r.tf]||esc(r.tf)} · ${esc(r.code)} ${when}</div></div>
       <div class="rt"><div class="px">${price(r.price ?? r.close, r.currency)}</div>
@@ -627,7 +644,7 @@ function renderTrendList(){
   $("#sortLabel").textContent = TREND_SORTS[sortMode];
   if (!rows.length){ $("#rList").innerHTML = `<div class="empty">해당하는 종목이 없어요</div>`; return; }
   $("#rList").innerHTML = rows.map(s=>`<button class="item" data-sym="${esc(s.symbol)}">
-      <div class="avatar" style="background:${color(s.code)}">${esc(avatarTxt(s))}</div>
+      ${avatarHtml(s)}
       <div class="mid"><div class="nm">${nameHtml(s)}</div>
         <div class="sb"><span class="mk">${esc(MK_LABEL[s.market]||s.market)}</span>${s.currency==="USD"?"미국":"한국"} ${s.rank}위 · ${money(s.vt, s.currency)}</div>
         <div class="trs">${S.timeframes.map(k=>trBadge(s,k)).join("")}</div></div>
@@ -687,7 +704,7 @@ async function load(){
   render();
 }
 render();
-load();
+load().then(loadLogos);
 }
 </script>
 </body>

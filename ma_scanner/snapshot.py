@@ -8,6 +8,7 @@ python -m ma_scanner.snapshot --out site/data.json
 - 전 종목: 시간대별로 '마지막 봉'에서 난 크로스 (스캐너 API)
 - 결과 종목마다 최근 120봉 종가/50선/200선 (상세 차트용)
 - 종목마다 나라별 거래대금 순위(vt_rank) -> 페이지에서 'N위 안' 필터
+- 회사 로고 SVG -> 같은 폴더의 logos.json ({logoid: svg}). 종목에는 logo(=logoid)만 둔다
 - 거래대금 상위 종목의 시간대별 이평 배열(trend): 50선 > 200선 정배열(up),
   50선 < 200선 역배열(down)
 """
@@ -103,7 +104,7 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
             "symbol": sym, "code": info["code"], "name": info["name"],
             "market": info["market"], "currency": info["currency"],
             "vt": _num(info["value_traded"], 0), "rank": int(info["vt_rank"]),
-            "tf": tf.key, "signal": sig_kind, "ago": int(bars_ago),
+            "logo": info["logoid"] if isinstance(info["logoid"], str) else None, "tf": tf.key, "signal": sig_kind, "ago": int(bars_ago),
             "at": None if cross_time is None or pd.isna(cross_time) else
             pd.Timestamp(cross_time).isoformat(),
             "close": _num(close), "price": _num(price),
@@ -192,6 +193,7 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
         "stocks": [{
             "symbol": sym, "code": info["code"], "name": info["name"], "market": info["market"],
             "currency": info["currency"], "vt": _num(info["value_traded"], 0),
+            "logo": info["logoid"] if isinstance(info["logoid"], str) else None,
             "rank": int(info["vt_rank"]),
             "price": daily.get(sym, (None, None))[0] if sym in daily else
             next((v[-1] for v in trend.get(sym, {}).values()), None),
@@ -199,6 +201,30 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
             "tr": trend.get(sym, {}),
         } for sym, info in top.iterrows()],
     }
+
+
+def fetch_logos(data: dict, workers: int, log=print) -> dict:
+    """결과·추세 종목에 쓰인 로고만 받는다."""
+    ids = sorted({r["logo"] for r in data["rows"] + data.get("stocks", []) if r.get("logo")})
+    logos: dict[str, str] = {}
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = {ex.submit(tradingview.fetch_logo, i): i for i in ids}
+        for fut in as_completed(futs):
+            try:
+                svg = fut.result()
+            except Exception:  # noqa: BLE001
+                svg = None
+            if svg:
+                logos[futs[fut]] = svg
+    log(f"로고 {len(logos)}/{len(ids)}개")
+    return logos
+
+
+def _write_json(path: str, obj) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp, path)
 
 
 def main(argv=None) -> int:
@@ -210,15 +236,17 @@ def main(argv=None) -> int:
     p.add_argument("--fast", type=int, default=50)
     p.add_argument("--slow", type=int, default=200)
     p.add_argument("-w", "--workers", type=int, default=12)
+    p.add_argument("--no-logos", action="store_true", help="회사 로고(logos.json)를 받지 않음")
     a = p.parse_args(argv)
     tfs = [parse_timeframe(t) for t in a.timeframes]
     log = lambda m: print(m, file=sys.stderr, flush=True)  # noqa: E731
     data = build(tfs, a.top_value, a.lookback, a.fast, a.slow, a.workers, log)
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
-    tmp = a.out + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
-    os.replace(tmp, a.out)
+    if not a.no_logos:
+        logo_path = os.path.join(os.path.dirname(a.out) or ".", "logos.json")
+        _write_json(logo_path, fetch_logos(data, a.workers, log))
+        log(f"저장: {logo_path} ({os.path.getsize(logo_path)/1024:.0f} KB)")
+    _write_json(a.out, data)
     log(f"저장: {a.out} ({os.path.getsize(a.out)/1024:.0f} KB, {data['elapsed']}초, 실패 {data['fails']}건)")
     return 0
 
