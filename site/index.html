@@ -380,7 +380,7 @@ function stamp(iso){
   const d = new Date(iso);
   return `${d.getMonth()+1}월 ${d.getDate()}일 ${d.getHours()}:${String(d.getMinutes()).padStart(2,"0")}`;
 }
-const maxTop = () => D ? D.params.top_value : 300;
+const maxTop = () => D ? D.params.top_value : 100;
 const maxDays = () => D && D.params.days ? D.params.days : 5;
 const regions = () => Object.keys(REGIONS).filter(k=>REGIONS[k].some(m=>S.market.includes(m)));
 const regionTxt = () => regions().map(k=>REGION_LABEL[k]).join("·");
@@ -414,7 +414,9 @@ function render(){
   document.querySelectorAll("#trendSel button").forEach(b=>b.classList.toggle("on", b.dataset.v===S.trend));
   $("#trendCard").style.display = tm ? "" : "none";
   $("#crossCard").style.display = tm ? "none" : "";
-  $("#tvOn").style.display = tm ? "none" : "";
+  $("#tvOn").style.display = "none";   // 데이터가 거래대금 상위 종목뿐이라 항상 켬
+  S.tv_on = true;
+  S.top_value = Math.min(Math.max(1, S.top_value), maxTop());
   $("#heroT").innerHTML = tm ? "거래대금 상위 종목의<br>이평선 배열을 보여드릴게요" : "50선이 200선을 뚫은<br>종목을 찾아드릴게요";
   const mas = D ? D.trend_mas || [20,50,100,200] : [20,50,100,200];
   $("#trendHint").textContent = `정배열: ${mas.join("선 > ")}선 · 역배열: ${mas.join("선 < ")}선. 차트를 여러 개 고르면 모두 같은 방향일 때만 그 추세로 쳐요`

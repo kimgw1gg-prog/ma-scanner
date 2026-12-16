@@ -3,9 +3,9 @@
 python -m ma_scanner.snapshot --out site/data.json
 
 담는 것
-- 거래대금 상위 종목(나라별 --top-value, 기본 300): 시간대별 골든/데드크로스 (차트 시세로 직접 계산)
+- 거래대금 상위 종목(나라별 --top-value, 기본 100): 시간대별 골든/데드크로스 (차트 시세로 직접 계산)
   분·시간봉·일봉은 최근 5거래일, 주·월봉은 지금 봉. 행마다 d = 며칠 전 거래일(0 = 마지막 거래일)
-- 전 종목: 시간대별로 '마지막 봉'에서 난 크로스 (스캐너 API)
+- 같은 종목의 '마지막 봉' 크로스를 스캐너 API로 한 번 더 확인 (차트 계산 실패 대비)
 - 결과 종목마다 최근 120봉 종가/50선/200선 (상세 차트용) -> 같은 폴더의 charts-<tf>.json
 - 종목마다 나라별 거래대금 순위(vt_rank) -> 페이지에서 'N위 안' 필터
 - 회사 로고 SVG -> 같은 폴더의 logos.json ({logoid: svg}). 종목에는 logo(=logoid)만 둔다
@@ -180,7 +180,7 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
             if country == "america" and tf.is_intraday:
                 continue
             hit = tradingview.screen_cross(country, tf, fast, slow, "both")
-            hit = hit[hit["symbol"].isin(uni.index)]
+            hit = hit[hit["symbol"].isin(top.index)]  # 거래대금 상위 종목만
             for r in hit.itertuples(index=False):
                 add(r.symbol, tf, r.signal, 0, None, r.close, r.price,
                     r.fast_ma, r.slow_ma, "screen")
@@ -276,7 +276,7 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="ma_scanner.snapshot")
     p.add_argument("--out", default="site/data.json")
     p.add_argument("-t", "--timeframes", nargs="+", default=["5m", "15m", "30m", "60m", "240m", "1d", "1w"])
-    p.add_argument("--top-value", type=int, default=300)
+    p.add_argument("--top-value", type=int, default=100)
     p.add_argument("-l", "--lookback", type=int, default=10)
     p.add_argument("--fast", type=int, default=50)
     p.add_argument("--slow", type=int, default=200)
