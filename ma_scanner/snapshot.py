@@ -48,6 +48,33 @@ def _trade_date(ts, country: str):
 
 
 TZ = {"korea": "Asia/Seoul", "america": "America/New_York"}
+# 비교용 지수 (지수는 정규장만 있다)
+INDEXES = [("KRX:KOSPI", "코스피", "KR"), ("KRX:KOSDAQ", "코스닥", "KR"),
+           ("SP:SPX", "S&P 500", "US"), ("NASDAQ:IXIC", "나스닥 종합", "US")]
+
+
+def build_indexes(tfs, slow: int, workers: int) -> list[dict]:
+    """지수별 시간대 이평 배열(50/200)과 일봉 등락률"""
+    out = {sym: {"symbol": sym, "name": name, "region": region, "tr": {},
+                 "price": None, "chg": None} for sym, name, region in INDEXES}
+
+    def job(sym, tf):
+        return sym, tf, tradingview.fetch_ohlcv(sym, tf, slow + 20, session="regular")
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for fut in as_completed([ex.submit(job, s, t) for s, _, _ in INDEXES for t in tfs]):
+            try:
+                sym, tf, df = fut.result()
+            except Exception:  # noqa: BLE001
+                continue
+            close = df["close"].astype(float)
+            t = ma_trend(close)
+            if t:
+                out[sym]["tr"][tf.key] = [t[0], *[_num(v, 4) for v in t[1]], _num(close.iloc[-1])]
+            if tf.key == "1d" and len(close) >= 2:
+                out[sym]["price"] = _num(close.iloc[-1])
+                out[sym]["chg"] = _num((close.iloc[-1] / close.iloc[-2] - 1) * 100, 2)
+    return list(out.values())
 
 
 def _epoch(ts, country: str) -> int:
@@ -265,6 +292,7 @@ def build(tfs, top_value: int, lookback: int, fast: int, slow: int, workers: int
         "rows": list(rows.values()),
         "charts": charts,
         "trend_mas": list(TREND_MAS),
+        "indexes": build_indexes(tfs, slow, workers),
         "stocks": [{
             "symbol": sym, "code": info["code"], "name": info["name"], "market": info["market"],
             "currency": info["currency"], "vt": _num(info["value_traded"], 0),

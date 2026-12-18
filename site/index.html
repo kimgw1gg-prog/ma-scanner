@@ -143,6 +143,10 @@ input{font:inherit;color:inherit}
 .tr.up{background:var(--red-weak);color:var(--red)}
 .tr.down{background:var(--blue-weak);color:var(--blue)}
 .item .chg{font-size:13px;font-weight:500;margin-top:1px}
+.idx{padding:6px 0 4px}
+.idx .listhead{padding:8px 20px 2px}
+.idx .item{padding:10px 20px}
+.idx .nm{font-size:15px}
 .kv .trrow{display:block;border-top:1px solid var(--line);padding:12px 0}
 .kv .trrow:first-child{border-top:0}
 .kv .trrow .h{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0;font-size:15px;font-weight:600}
@@ -261,6 +265,7 @@ input{font:inherit;color:inherit}
       <div class="k" id="rWhen"></div>
       <div class="n" id="rTotal"></div>
     </div>
+    <div id="idxBox"></div>
     <div class="tabs" id="rTabs"></div>
     <div class="card listcard">
       <div class="listhead">
@@ -495,7 +500,7 @@ $("#cta").onclick = ()=>{
     w.push(`미국 분·시간봉은 야간·연장거래 포함(트레이딩뷰 24시간 차트) 기준이고, 거래대금 ${maxTop()}위 안 종목만 있어요`);
   w.push("시세는 트레이딩뷰 기준이며 최대 20분 늦을 수 있어요");
   $("#rWarn").innerHTML = `<div class="warn">${w.map(x=>"· "+esc(x)).join("<br>")}</div>`;
-  renderTabs(); renderList(); show("vResult");
+  renderIndexes(); renderTabs(); renderList(); show("vResult");
 };
 function renderTabs(){
   if (S.mode==="trend") return renderTrendTabs();
@@ -656,7 +661,7 @@ function runTrend(){
     w.push("미국 분·시간봉은 야간·연장거래 포함(트레이딩뷰 24시간 차트) 기준이에요");
   w.push("시세는 트레이딩뷰 기준이며 최대 20분 늦을 수 있어요");
   $("#rWarn").innerHTML = `<div class="warn">${w.map(x=>"· "+esc(x)).join("<br>")}</div>`;
-  renderTrendTabs(); renderTrendList(); show("vResult");
+  renderIndexes(); renderTrendTabs(); renderTrendList(); show("vResult");
 }
 function renderTrendTabs(){
   const n = k => k==="all" ? tResults.length : tResults.filter(s=>s.ov===k).length;
@@ -689,12 +694,33 @@ function renderTrendList(){
     </button>`).join("");
   $("#rList").querySelectorAll(".item").forEach(b=>b.onclick=()=>openTrendSheet(tResults.find(s=>s.symbol===b.dataset.sym)));
 }
+/* ---------- 지수 비교 ---------- */
+const idxPx = v => v==null ? "-" : Number(v).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+function indexes(){
+  const rg = new Set(regions());
+  return (D.indexes||[]).filter(x=>rg.has(x.region)).map(x=>Object.assign({}, x, {isIndex:true, code:x.name, market:"지수",
+    currency: x.region==="US" ? "USD" : "KRW", ov: overall(x)}));
+}
+function renderIndexes(){
+  const xs = D && D.indexes ? indexes() : [];
+  if (!xs.length){ $("#idxBox").innerHTML = ""; return; }
+  $("#idxBox").innerHTML = `<div class="card listcard idx"><div class="listhead"><span class="h">지수</span><span class="sort" style="cursor:default">50선·200선 배열</span></div>
+    ${xs.map((x,i)=>`<button class="item" data-i="${i}">
+      <div class="mid"><div class="nm">${esc(x.name)}</div>
+        <div class="trs">${S.timeframes.map(k=>trBadge(x,k)).join("")}</div></div>
+      <div class="rt"><div class="px">${idxPx(x.price)}</div>
+        <div class="chg ${x.chg>0?'up':x.chg<0?'down':''}">${chgTxt(x.chg)}</div></div>
+    </button>`).join("")}</div>`;
+  $("#idxBox").querySelectorAll(".item").forEach(b=>b.onclick=()=>openTrendSheet(xs[+b.dataset.i]));
+}
 function openTrendSheet(s){
   chartParts(false);
   const mas = D.trend_mas || [20,50,100,200];
   $("#sName").textContent = isUS(s) ? `${s.code} · ${s.name||""}` : (s.name || s.code);
-  $("#sSub").textContent = `${s.code} · ${MK_LABEL[s.market]||s.market} · ${TREND_LABEL[s.ov]}`;
-  $("#sPrice").innerHTML = `${esc(price(s.price, s.currency))} <span class="${s.chg>0?'up':s.chg<0?'down':''}" style="font-size:16px;font-weight:600">${chgTxt(s.chg)}</span>`;
+  if (s.isIndex) $("#sName").textContent = s.name;
+  $("#sSub").textContent = s.isIndex ? `${s.region==="US"?"미국":"한국"} 지수 · 정규장 기준 · ${TREND_LABEL[s.ov]}`
+    : `${s.code} · ${MK_LABEL[s.market]||s.market} · ${TREND_LABEL[s.ov]}`;
+  $("#sPrice").innerHTML = `${esc(s.isIndex ? idxPx(s.price) : price(s.price, s.currency))} <span class="${s.chg>0?'up':s.chg<0?'down':''}" style="font-size:16px;font-weight:600">${chgTxt(s.chg)}</span>`;
   const keys = D.params.timeframes.filter(k=>TF_LABEL[k]);
   $("#sKv").innerHTML = keys.map(k=>{
     const t = s.tr[k];
@@ -702,8 +728,8 @@ function openTrendSheet(s){
     const word = t[0]==="up" ? "정배열 ▲" : t[0]==="down" ? "역배열 ▼" : "같음";
     return `<div class="trrow"><div class="h"><span>${TF_LABEL[k]}${S.timeframes.includes(k)?"":` <span style="color:var(--text4);font-weight:400;font-size:13px">(안 고름)</span>`}</span><span class="tr ${t[0]}">${word}</span></div>
       <div class="m" style="grid-template-columns:repeat(${Math.max(mas.length,4)},1fr)">${mas.map((m,i)=>`<span>${m}선<b>${num(t[i+1])}</b></span>`).join("")}${mas.length===2 && t[1] && t[2] ? (g=>`<span>이격<b class="${g>=0?'up':'down'}">${g>=0?'+':''}${g.toFixed(2)}%</b></span>`)((t[1]/t[2]-1)*100) : ""}</div></div>`;
-  }).join("") + `<div class="trrow"><div class="h"><span>거래대금</span><span style="font-weight:500">${money(s.vt, s.currency)} · ${s.currency==="USD"?"미국":"한국"} ${s.rank}위</span></div></div>`;
-  const kr = s.symbol.startsWith("KRX:");
+  }).join("") + (s.isIndex ? "" : `<div class="trrow"><div class="h"><span>거래대금</span><span style="font-weight:500">${money(s.vt, s.currency)} · ${s.currency==="USD"?"미국":"한국"} ${s.rank}위</span></div></div>`);
+  const kr = s.symbol.startsWith("KRX:") && !s.isIndex;
   $("#sNaver").style.display = kr ? "" : "none";
   $("#sTv").className = kr ? "s" : "p";
   $("#sNaver").href = `https://m.stock.naver.com/domestic/stock/${encodeURIComponent(s.code)}/total`;
