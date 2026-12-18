@@ -48,21 +48,23 @@ def _trade_date(ts, country: str):
 
 
 TZ = {"korea": "Asia/Seoul", "america": "America/New_York"}
-# 비교용 지수 (지수는 정규장만 있다)
-INDEXES = [("KRX:KOSPI", "코스피", "KR"), ("KRX:KOSDAQ", "코스닥", "KR"),
-           ("SP:SPX", "S&P 500", "US"), ("NASDAQ:IXIC", "나스닥 종합", "US")]
+# 비교용 지수. 한국은 지수 자체(정규장), 미국은 종목과 같은 24시간 기준이 되도록
+# 지수를 따라가는 ETF 로 본다 (지수 자체는 정규장 값만 있다)
+INDEXES = [("KRX:KOSPI", "코스피", "KR", "regular"), ("KRX:KOSDAQ", "코스닥", "KR", "regular"),
+           ("AMEX:SPY", "S&P 500 (SPY)", "US", "24h"), ("NASDAQ:QQQ", "나스닥 100 (QQQ)", "US", "24h")]
 
 
 def build_indexes(tfs, slow: int, workers: int) -> list[dict]:
     """지수별 시간대 이평 배열(50/200)과 일봉 등락률"""
-    out = {sym: {"symbol": sym, "name": name, "region": region, "tr": {},
-                 "price": None, "chg": None} for sym, name, region in INDEXES}
+    out = {sym: {"symbol": sym, "name": name, "region": region, "session": ses, "tr": {},
+                 "price": None, "chg": None} for sym, name, region, ses in INDEXES}
 
     def job(sym, tf):
-        return sym, tf, tradingview.fetch_ohlcv(sym, tf, slow + 20, session="regular")
+        ses = out[sym]["session"] if tf.is_intraday else "regular"
+        return sym, tf, tradingview.fetch_ohlcv(sym, tf, slow + 20, session=ses)
 
     with ThreadPoolExecutor(max_workers=workers) as ex:
-        for fut in as_completed([ex.submit(job, s, t) for s, _, _ in INDEXES for t in tfs]):
+        for fut in as_completed([ex.submit(job, s, t) for s, *_ in INDEXES for t in tfs]):
             try:
                 sym, tf, df = fut.result()
             except Exception:  # noqa: BLE001

@@ -708,7 +708,7 @@ function renderIndexes(){
     ${xs.map((x,i)=>`<button class="item" data-i="${i}">
       <div class="mid"><div class="nm">${esc(x.name)}</div>
         <div class="trs">${S.timeframes.map(k=>trBadge(x,k)).join("")}</div></div>
-      <div class="rt"><div class="px">${idxPx(x.price)}</div>
+      <div class="rt"><div class="px">${x.region==="US" ? "$" : ""}${idxPx(x.price)}</div>
         <div class="chg ${x.chg>0?'up':x.chg<0?'down':''}">${chgTxt(x.chg)}</div></div>
     </button>`).join("")}</div>`;
   $("#idxBox").querySelectorAll(".item").forEach(b=>b.onclick=()=>openTrendSheet(xs[+b.dataset.i]));
@@ -718,9 +718,9 @@ function openTrendSheet(s){
   const mas = D.trend_mas || [20,50,100,200];
   $("#sName").textContent = isUS(s) ? `${s.code} · ${s.name||""}` : (s.name || s.code);
   if (s.isIndex) $("#sName").textContent = s.name;
-  $("#sSub").textContent = s.isIndex ? `${s.region==="US"?"미국":"한국"} 지수 · 정규장 기준 · ${TREND_LABEL[s.ov]}`
+  $("#sSub").textContent = s.isIndex ? `${s.region==="US"?"미국 지수 ETF · 분·시간봉 24시간 기준":"한국 지수 · 정규장 기준"} · ${TREND_LABEL[s.ov]}`
     : `${s.code} · ${MK_LABEL[s.market]||s.market} · ${TREND_LABEL[s.ov]}`;
-  $("#sPrice").innerHTML = `${esc(s.isIndex ? idxPx(s.price) : price(s.price, s.currency))} <span class="${s.chg>0?'up':s.chg<0?'down':''}" style="font-size:16px;font-weight:600">${chgTxt(s.chg)}</span>`;
+  $("#sPrice").innerHTML = `${esc(s.isIndex ? (s.region==="US" ? "$" : "") + idxPx(s.price) : price(s.price, s.currency))} <span class="${s.chg>0?'up':s.chg<0?'down':''}" style="font-size:16px;font-weight:600">${chgTxt(s.chg)}</span>`;
   const keys = D.params.timeframes.filter(k=>TF_LABEL[k]);
   $("#sKv").innerHTML = keys.map(k=>{
     const t = s.tr[k];
